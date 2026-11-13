@@ -1,0 +1,19 @@
+# Found wallets: seed phrases and private keys in plain text. Never commit them.
+found/
+*.jsonl
+
+# The local Python environment and what the program builds for this machine
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+app/cache/
+
+# Editors, assistants, the OS
+.claude/
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

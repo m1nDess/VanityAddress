@@ -1,0 +1,2 @@
+# NVIDIA runtime compiler: builds the CUDA kernels for your GPU on first start (no CUDA Toolkit needed)
+nvidia-cuda-nvrtc==13.3.33

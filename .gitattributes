@@ -1,0 +1,5 @@
+# Text files keep LF line ends on every machine, whatever core.autocrlf says there
+# (app/crypto_ref.py checks the hash of the BIP39 word list); the launcher is a batch file and wants CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ico binary

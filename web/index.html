@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanity Address</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="favicon.ico" sizes="any">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Texts: every element with data-i18n is filled from i18n.js in the chosen language (Russian here is the
+     fallback shown until the script runs). -->
+<header class="top">
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="30" height="30">
+    <div>
+      <h1>Vanity Address</h1>
+      <div class="sub" id="gpu">GPU: загрузка…</div>
+    </div>
+  </div>
+  <div class="top-right">
+    <div class="seg lang" id="lang" data-i18n-title="lang.title">
+      <button data-v="ru">RU</button>
+      <button data-v="en">EN</button>
+    </div>
+    <span class="pill" id="state">…</span>
+  </div>
+</header>
+
+<!-- Left: what to search for. Right: everything that lives during a search - the numbers, the progress
+     of every rule and the wallets found (that card takes whatever height is left). -->
+<main class="layout">
+  <section class="card" id="setup">
+    <h2 data-i18n="setup.title">Что ищем</h2>
+    <div class="hint lock-note" id="lock-note" data-i18n="setup.locked" hidden>Идёт поиск — настройки заблокированы. Остановите поиск, чтобы изменить их.</div>
+    <fieldset id="settings">
+    <!-- a setting = its name and choice on one line (while the card is wide enough), the explanation under it -->
+    <div class="field">
+      <div class="field-row">
+        <label data-i18n="mode.label">Что перебираем</label>
+        <div class="seg" id="mode">
+          <button data-v="seed" class="on" data-i18n="mode.seed">Сид-фразы</button>
+          <button data-v="key" data-i18n="mode.key">Приватные ключи</button>
+        </div>
+      </div>
+      <div class="hint" id="mode-hint"></div>
+    </div>
+    <div class="field" id="addresses-field">
+      <div class="field-row">
+        <label data-i18n="addr.label">Адресов на фразу</label>
+        <div class="seg" id="addresses">
+          <button data-v="1" class="on">1</button>
+          <button data-v="5">5</button>
+          <button data-v="10">10</button>
+          <button data-v="20">20</button>
+          <button data-v="50">50</button>
+          <button data-v="100">100</button>
+        </div>
+      </div>
+      <div class="hint" id="addresses-hint"></div>
+    </div>
+    <div class="field">
+      <div class="field-row">
+        <label data-i18n="net.label">Сеть</label>
+        <div class="seg" id="network">
+          <button data-v="eth" class="on">Ethereum</button>
+          <button data-v="tron">TRON</button>
+        </div>
+      </div>
+      <div class="hint" id="net-hint"></div>
+    </div>
+
+    <div id="rules"></div>
+    <button class="ghost" id="add-rule" data-i18n="rule.add">+ Добавить правило</button>
+
+    <div class="field">
+      <div class="field-row">
+        <label data-i18n="load.label">Нагрузка на GPU</label>
+        <div class="seg" id="intensity">
+          <button data-v="low" data-i18n="load.low">Мягко</button>
+          <button data-v="normal" class="on" data-i18n="load.normal">Обычно</button>
+          <button data-v="high" data-i18n="load.high">Максимум</button>
+        </div>
+      </div>
+      <div class="hint" data-i18n="load.hint">«Мягко» — короткие пачки, рабочий стол не подтормаживает. «Максимум» — +1–2% скорости.</div>
+    </div>
+    </fieldset>
+
+    <!-- pinned to the bottom of the card: auto-stop and the button stay in sight however many rules there are -->
+    <div class="actions">
+      <div class="error" id="error" hidden></div>
+      <div class="autostop" id="autostop" data-i18n-title="stop.title">
+        <label class="toggle"><input type="checkbox" id="stop-on"> <span data-i18n="stop.label">остановить поиск после</span></label>
+        <input type="number" id="stop-after" min="1" max="1000" value="1" disabled>
+        <span class="muted" id="stop-unit">находки</span>
+      </div>
+      <div class="buttons">
+        <button class="primary" id="start" data-i18n="btn.start">Начать поиск</button>
+        <button class="danger" id="stop" data-i18n="btn.stop" hidden>Остановить</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="tiles">
+      <div class="stat"><div class="k" data-i18n="stat.rate">Скорость</div><div class="v" id="s-rate">—</div><div class="u" id="u-rate">фраз / с</div></div>
+      <div class="stat"><div class="k" data-i18n="stat.checked">Проверено</div><div class="v" id="s-checked">—</div><div class="u" id="u-checked">сид-фраз</div></div>
+      <div class="stat"><div class="k" data-i18n="stat.time">Время</div><div class="v" id="s-elapsed">—</div><div class="u" data-i18n="stat.time.unit">поиска</div></div>
+      <div class="stat"><div class="k" data-i18n="stat.found">Найдено</div><div class="v" id="s-found">—</div><div class="u" data-i18n="stat.found.unit">в этой сессии</div></div>
+    </div>
+  </section>
+
+  <section class="card" id="progress">
+    <h2 data-i18n="progress.title">Прогресс</h2>
+    <div class="notice" id="stop-notice" hidden></div>
+    <div id="rule-progress"><div class="muted" data-i18n="progress.idle">Поиск не запущен. Здесь появится прогресс по каждому правилу.</div></div>
+    <div class="hint small" id="session-extra"></div>
+  </section>
+
+  <section class="card" id="results-card">
+    <div class="row">
+      <h2><span data-i18n="results.title">Найденные кошельки</span> <span class="count" id="results-count"></span></h2>
+      <label class="toggle"><input type="checkbox" id="show-all"> <span data-i18n="results.showAll">показать все сид-фразы</span></label>
+    </div>
+    <div class="hint small"><span id="found-path"></span><span id="results-more"></span></div>
+    <div id="results" class="results"></div>
+  </section>
+</main>
+
+<template id="rule-tpl">
+  <div class="rule">
+    <div class="rule-head">
+      <select class="r-type">
+        <option value="pattern" data-i18n="rule.type.pattern">Паттерн</option>
+        <option value="run" data-i18n="rule.type.run">Повтор символов</option>
+        <option value="count" data-i18n="rule.type.count">Количество символов</option>
+      </select>
+      <button class="icon r-del" data-i18n-title="rule.remove" title="Удалить правило">✕</button>
+    </div>
+    <div class="rule-body">
+      <select class="r-pos"></select>
+      <select class="r-class">
+        <option value="char" data-i18n="rule.class.char">символы</option>
+        <option value="digits" data-i18n="rule.class.digits">цифры</option>
+        <option value="letters" data-i18n="rule.class.letters">буквы</option>
+      </select>
+      <input class="r-value" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="rule-body">
+      <select class="r-mode">
+        <option value="collect" data-i18n="rule.mode.collect">сохранять все, где ≥</option>
+        <option value="improve" data-i18n="rule.mode.improve">только улучшения, от</option>
+      </select>
+      <span class="r-min-label muted" hidden></span>
+      <input class="r-min" type="number" min="1" max="40">
+      <label class="toggle r-case-wrap"><input type="checkbox" class="r-case"> <span data-i18n="rule.case">регистр</span></label>
+    </div>
+    <div class="r-est hint"></div>
+  </div>
+</template>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
