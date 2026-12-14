@@ -1,0 +1,68 @@
+> test_patterns
+ALL OK
+> test_cpu
+ALL OK
+> test_gpu
+GPU: {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 232, 'seed_local': 256, 'derive_regs': 80, 'derive_local': 4320, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.01}
+[eth] batch 8192 x 1 addresses in 0.024s
+  seeds checked 512, mismatches 0
+  addresses checked 64, mismatches 0
+[eth] batch 8192 x 5 addresses in 0.019s
+  addresses checked 80, mismatches 0
+  rules: gpu 306 hits, cpu 306, per rule [1, 1, 1, 5, 113, 185], ending test off: ok
+[tron] batch 8192 x 1 addresses in 0.018s
+  seeds checked 512, mismatches 0
+  addresses checked 64, mismatches 0
+[tron] batch 8192 x 5 addresses in 0.019s
+  addresses checked 80, mismatches 0
+  rules: gpu 1264 hits, cpu 1264, per rule [1, 1, 1, 1, 524, 736], ending test on: ok
+ALL OK
+> test_keys
+GPU: {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 232, 'seed_local': 256, 'derive_regs': 80, 'derive_local': 4320, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.0}
+[eth] 256 threads x 6156 keys, checked 192, mismatches 0, duplicates 0
+[tron] 256 threads x 6156 keys, checked 192, mismatches 0, duplicates 0
+ALL OK
+> test_field
+FE_ASM=1: 67989 pairs (1339 of them need the cold fix-up), mismatches {'mul': 0, 'add': 0, 'sub': 0, 'inv': 0}
+ALL OK
+> test_match
+[eth #0] gpu 1068 (count 1068) cpu 1068  per rule [156, 146, 137, 155, 39, 133, 160, 142]  prefilters [1, 1, 4, 1, 1, 5, 1, 1]  ending test off  passed on 3.122%
+[eth #1] gpu 2239 (count 2239) cpu 2239  per rule [156, 146, 27, 137, 155, 313, 1266, 39]  prefilters [1, 1, 9, 4, 1, 0, 11, 1]  ending test off  passed on 100.000%
+[eth #2] gpu 5164 (count 5164) cpu 5164  per rule [2370, 2294, 500]  prefilters [1, 1, 13]  ending test off  passed on 100.000%
+[eth #3] gpu 357 (count 357) cpu 357  per rule [85, 72, 77, 0, 123]  prefilters [7, 8, 7, 8, 7]  ending test off  passed on 2.139%
+[eth #4] gpu 19875 (count 19875) cpu 19875  per rule [299, 187, 827, 5942, 2343, 10277]  prefilters [0, 0, 0, 0, 0, 0]  ending test off  passed on 100.000%
+[tron #0] gpu 1729 (count 1729) cpu 1729  per rule [1607, 64, 30, 0, 0, 28]  prefilters [2, 2, 2, 3, 2, 2]  ending test off  passed on 4.684%
+[tron #1] gpu 2993 (count 2993) cpu 2993  per rule [1607, 64, 612, 30, 17, 345, 318, 0]  prefilters [2, 2, 2, 2, 0, 0, 0, 3]  ending test off  passed on 100.000%
+[tron #2] gpu 436 (count 436) cpu 436  per rule [120, 220, 96]  prefilters [2, 2, 2]  ending test off  passed on 3.655%
+[tron #3] gpu 2366 (count 2366) cpu 2366  per rule [41, 155, 152, 219, 1799]  prefilters [0, 0, 0, 0, 0]  ending test off  passed on 100.000%
+[tron #4] gpu 41 (count 41) cpu 41  per rule [1, 1, 1, 1, 1, 34, 1, 1]  prefilters [6, 6, 6, 6, 6, 2, 6, 6]  ending test on  passed on 1.725%
+[tron #5] gpu 1 (count 1) cpu 1  per rule [0, 0, 1]  prefilters [6, 6, 6]  ending test on  passed on 11.146%
+[tron #6] gpu 22 (count 22) cpu 22  per rule [1, 21]  prefilters [6, 0]  ending test off  passed on 100.000%
+ALL OK
+> test_fast_paths
+raw filters OK, including 4419 TRON run samples
+eth 21 chunk and block boundaries OK
+eth 100 chunk and block boundaries OK
+tron 21 chunk and block boundaries OK
+tron 100 chunk and block boundaries OK
+ALL OK
+> test_search
+engine: idle {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 232, 'seed_local': 256, 'derive_regs': 80, 'derive_local': 4320, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.0}
+[eth x1] rate 944,900 addr/s (944,900 phrases/s) checked 2,257,920 found 622 dropped 0 mismatch 0 wrong records 0  account indexes seen: [0] max 0
+[eth x20] rate 17,557,531 addr/s (877,877 phrases/s) checked 38,707,200 found 1176 dropped 0 mismatch 0 wrong records 0  account indexes seen: [0, 1, 2, 3, 4, 5]... max 19
+[tron x1] rate 930,931 addr/s (930,931 phrases/s) checked 1,971,200 found 1627 dropped 84805 mismatch 0 wrong records 0  account indexes seen: [0] max 0
+[tron x10] rate 9,113,014 addr/s (911,301 phrases/s) checked 19,891,200 found 1692 dropped 12986 mismatch 0 wrong records 0  account indexes seen: [0, 1, 2, 3, 4, 5]... max 9
+[auto-stop seed, after 3] state idle, found 3, reason found, not saved after the stop 717, clock 0.32s -> 0.32s: ok
+[auto-stop key, after 2] state idle, found 2, reason found, not saved after the stop 2046, clock 0.26s -> 0.26s: ok
+[auto-stop seed, after never] state idle, found 1897, reason None, not saved after the stop 0, clock 2.51s -> 2.51s: ok
+[patterns keep saving] hits per rule [5, 9], modes ['collect', 'collect'], thresholds [5, 6], still running before the stop: True: ok
+ALL OK
+> test_keymode
+engine: idle
+[eth] rate 2568 M/s checked 5.4 G found 314 mismatch 0 dropped 0 related_skipped 0
+    best 6 hits 313
+    best 9 hits 1
+[tron] rate 2636 M/s checked 5.8 G found 1274 mismatch 0 dropped 0 related_skipped 0
+    best 4 hits 1272
+    best 6 hits 2
+checked both networks True

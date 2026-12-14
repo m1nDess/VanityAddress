@@ -25,7 +25,7 @@ CASES = {
     "tron_prefix": ("tron", [{"type": "pattern", "value": "TRXXXXX", "position": "start"}]),
     "tron_nocase": ("tron", [{"type": "pattern", "value": "Tronxx", "position": "start", "case_sensitive": False}]),
     "tron_runstart": ("tron", [{"type": "run", "position": "start", "min": 7}]),
-    "tron_suffix6": ("tron", [{"type": "pattern", "value": "XXXXXX", "position": "end"}]),     # too short to filter
+    "tron_suffix6": ("tron", [{"type": "pattern", "value": "XXXXXX", "position": "end"}]),     # ~11% pass
     "tron_suffix7": ("tron", [{"type": "pattern", "value": "XXXXXXX", "position": "end"}]),
     "tron_suffix8": ("tron", [{"type": "pattern", "value": "XXXXXXXX", "position": "end"}]),
     "tron_suffix_x4": ("tron", [{"type": "pattern", "value": v, "position": "end"}
@@ -47,8 +47,9 @@ def bench(eng, net, specs, seconds=2.5):
     base = os.urandom(32 * eng.key_threads())
     nb, dt = 1, 0.0
     eng.launch_keys(0, base, net, nb); eng.collect(0)
-    while dt < 0.25 and nb < 4096:   # size one launch to ~0.25 s
-        nb *= 2
+    limit = eng.key_batch_limit(len(rules))
+    while dt < 0.25 and nb < limit:   # size one launch to ~0.25 s
+        nb = min(nb * 2, limit)
         t = time.perf_counter(); eng.launch_keys(0, base, net, nb); eng.collect(0); dt = time.perf_counter() - t
     n = 0
     t = time.perf_counter()

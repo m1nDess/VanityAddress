@@ -129,7 +129,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        searcher.stop()
+        httpd.server_close()
+        searcher.stop(shutdown=True)
 
 
 if __name__ == "__main__":

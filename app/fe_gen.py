@@ -61,7 +61,7 @@ def _chain(emit, op, dst, a, b):
         emit(f"{ins} {dst[k]}, {a[k]}, {b[k]};")
 
 
-def gen_mul(wide=True):
+def gen_mul(wide=True, square=False, mode=0):
     L = []
     emit = L.append
     A = [f"%{9 + i}" for i in range(8)]
@@ -80,16 +80,47 @@ def gen_mul(wide=True):
             else:
                 emit(f"mul.lo.u32 {pl[j]}, {x}, {y}; mul.hi.u32 {ph[j]}, {x}, {y};")
 
-    # ---- 512-bit product, row by row: t[i..i+8] += a_i * b
-    for i in range(8):
-        products(A[i], B)
+    def row_pair(x, ys, start):
+        # Even and odd columns are two carry chains of disjoint 64-bit products.
+        n = len(ys)
+        emit(f"mov.u32 {t[start+n]}, z;")
+        for parity in (0, 1):
+            for j in range(parity, n, 2):
+                op = "mad" if j == parity else "madc"
+                lo, hi = t[start+j:start+j+2]
+                cc = ".cc" if j + 1 < n else ""
+                emit(f"{op}.lo.cc.u32 {lo}, {x}, {ys[j]}, {lo};")
+                emit(f"madc.hi{cc}.u32 {hi}, {x}, {ys[j]}, {hi};")
+            if n > 1 and (n & 1) == parity:
+                emit(f"addc.u32 {t[start+n]}, {t[start+n]}, z;")
+
+    # For a square first sum i < j only, then double the result and add the diagonal.
+    # A row still ends at limb i+8, so the carry chains and reduction are shared.
+    for i in range(7 if square else 8):
+        j0 = i + 1 if square else 0
+        n = 8 - j0
+        start = i + j0
+        ys = A[j0:] if square else B
+        if i and mode == 2:
+            row_pair(A[i], ys, start)
+            continue
+        products(A[i], ys)
         if i == 0:
-            for j in range(8):
-                emit(f"mov.u32 {t[j]}, {pl[j]};")
-            _chain(emit, "add", t[1:9], t[1:8] + [ph[7]], ph[:7] + ["z"])
+            for j in range(n):
+                emit(f"mov.u32 {t[start + j]}, {pl[j]};")
+            _chain(emit, "add", t[start+1:9], t[start+1:8] + [ph[n-1]], ph[:n-1] + ["z"])
         else:
-            _chain(emit, "add", t[i:i + 9], t[i:i + 8] + ["z"], pl + ["z"])
-            _chain(emit, "add", t[i + 1:i + 9], t[i + 1:i + 9], ph)
+            _chain(emit, "add", t[start:i+9], t[start:i+8] + ["z"], pl[:n] + ["z"])
+            _chain(emit, "add", t[start+1:i+9], t[start+1:i+9], ph[:n])
+    if square:
+        # Sum_{i < j} a_i a_j B^(i+j) < B^15 (B = 2^32). Keep limb 15 on doubling.
+        _chain(emit, "add", t[1:], t[1:15] + ["z"], t[1:15] + ["z"])
+        diag = []
+        for i in range(8):
+            emit(f"mul.wide.u32 p, {A[i]}, {A[i]}; mov.b64 {{{pl[i]}, {ph[i]}}}, p;")
+            diag.extend((pl[i], ph[i]))
+        emit(f"mov.u32 {t[0]}, {diag[0]};")
+        _chain(emit, "add", t[1:], t[1:], diag[1:])
     # ---- fold the high half: H * 2^256 = H * 2^32 + H * 977
     products_977 = [t[8 + j] for j in range(8)]
     for j, y in enumerate(products_977):
@@ -109,7 +140,7 @@ def gen_mul(wide=True):
     for i in range(8):
         emit(f"mov.u32 %{i}, {t[i]};")
     emit("mov.u32 %8, g;")
-    return _fn("fe_mul", 2, L, _FIX)
+    return _fn("fe_sqr" if square else "fe_mul", 1 if square else 2, L, _FIX)
 
 
 def gen_add():
@@ -149,7 +180,10 @@ def gen_sub():
 
 
 def generate(wide=True):
-    return HELPERS + gen_mul(wide) + gen_add() + gen_sub()
+    mul = ("#if FE_MAD == 2\n" + gen_mul(wide, mode=2) +
+           "#else\n" + gen_mul(wide) + "#endif\n")
+    return (HELPERS + mul + gen_add() + gen_sub() +
+            "#if FE_SQR\n" + gen_mul(wide, square=True) + "#endif\n")
 
 
 if __name__ == "__main__":

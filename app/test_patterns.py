@@ -67,6 +67,10 @@ def main():
     check("pattern mode / min", (r["mode"], r["min"], p.threshold(r, 4)), ("collect", 4, 4))
     r = p.parse_rule({"type": "pattern", "value": "beef", "position": "any", "min": 2}, "eth")
     check("pattern anywhere", (r["min"], r["len"]), (4, 4))
+    r = p.parse_rule({"value": "a" * 14, "position": "any"}, "eth")
+    check("rare pattern anywhere", 0 < p.probability(r, "eth") <= 27 / 16**14, True)
+    r = p.parse_rule({"type": "run", "value": "A", "case_sensitive": False, "min": 13}, "tron")
+    check("many TRON case variants", 0 < p.probability(r, "tron") < 1, True)
 
     # scores and odds
     addr = "0x" + "888bb88bbbb" + "0" * 27 + "ab"

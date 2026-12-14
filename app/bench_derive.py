@@ -17,7 +17,7 @@ def time_derive(opts, n=1 << 19, reps=4):
     for naddr in naddrs:
         res = {}
         for net in ("eth", "tron"):
-            f = eng.k_derive[net]
+            f = (eng.k_single if naddr == 1 else eng.k_derive)[net]
             args = [s["seeds"].arg, eng.table.arg, ctypes.c_uint32(n), ctypes.c_uint32(naddr), s["hits"].arg,
                     s["count"].arg, ctypes.c_uint32(eng.max_hits), ctypes.c_uint64(0)]
             f.launch((n + bd - 1) // bd, bd, args); eng.dev.synchronize()
@@ -27,10 +27,10 @@ def time_derive(opts, n=1 << 19, reps=4):
             eng.dev.synchronize()
             res[net] = n * reps / (time.perf_counter() - t)
         out.append(f"x{naddr}: eth {res['eth']/1e6:6.2f} tron {res['tron']/1e6:6.2f} M seeds/s "
-                   f"({1e9/res['eth']:.1f} ns/seed, {res['eth']*naddr/1e6:.1f} M addr/s)")
-    print(f"{str(opts):44s} " + " | ".join(out) +
-          f"  regs {eng.k_derive['eth'].num_regs} local {eng.k_derive['eth'].local_bytes}", flush=True)
-    eng.mod.unload()
+                   f"({1e9/res['eth']:.1f} ns/seed, {res['eth']*naddr/1e6:.1f} M addr/s) "
+                   f"regs {f.num_regs} local {f.local_bytes}")
+    print(f"{str(opts):44s} " + " | ".join(out), flush=True)
+    eng.unload_modules()
 
 
 if __name__ == "__main__":

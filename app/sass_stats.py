@@ -3,6 +3,7 @@
 Needs the dev-only pip package nvidia-cuda-cuobjdump. Usage: python sass_stats.py [KEY=VAL ...]
 """
 import collections
+import tempfile
 import glob
 import os
 import re
@@ -10,18 +11,22 @@ import subprocess
 import sys
 
 import cuda
-from gpu_engine import build_source, default_options
+from gpu_engine import build_source, default_options, seed_compile_options
 
 
 def sass(options, func="bip39_seed"):
     dev = cuda.Device(0)
-    cubin, _ = cuda.compile_cubin(build_source(default_options(dev.cc[0], options)), dev.arch)
+    opts = default_options(dev.cc[0], options)
+    flags = seed_compile_options(opts) if func == "bip39_seed" else ()
+    part = ("seed" if flags else "addresses") if seed_compile_options(opts) else "all"
+    cubin, _ = cuda.compile_cubin(build_source(opts, part), dev.arch, flags)
     # Windows CreateProcess fails with long paths/cwd, so run from the tool's own (short) folder.
     exe = os.environ.get("CUOBJDUMP") or os.path.normpath(glob.glob(os.path.join(os.path.dirname(cuda._nvrtc_path), "..", "cuobjdump.exe"))[0])
-    wd = os.path.dirname(exe)
-    open(os.path.join(wd, "dump.cubin"), "wb").write(cubin)
-    out = subprocess.run([exe, "-sass", "-fun", func, "dump.cubin"], capture_output=True, text=True, cwd=wd).stdout
-    return out
+    with tempfile.TemporaryDirectory() as wd:
+        with open(os.path.join(wd, "dump.cubin"), "wb") as file:
+            file.write(cubin)
+        return subprocess.run([exe, "-sass", "-fun", func, "dump.cubin"], capture_output=True,
+                              text=True, cwd=wd, check=True).stdout
 
 
 def loop_mix(text):
@@ -50,6 +55,6 @@ def loop_mix(text):
 if __name__ == "__main__":
     opts = {k: (float(v) if "." in v else int(v)) for k, v in (kv.split("=") for kv in sys.argv[1:])}
     n, mix = loop_mix(sass(opts))
-    print(f"hot loop: {n} instructions (= 2 SHA-512 compressions + xor)")
+    print(f"hot loop: {n} static instructions (one or two SHA-512 compressions per loop)")
     for op, c in mix.most_common(25):
         print(f"  {op:22s} {c:6d}")

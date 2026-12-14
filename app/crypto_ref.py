@@ -8,6 +8,8 @@ so a GPU bug can never produce a seed phrase that does not own the shown address
 import hashlib
 import hmac
 import os
+import struct
+from functools import lru_cache
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORDLIST_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
@@ -107,7 +109,8 @@ def _jac_add_affine(X1, Y1, Z1, x2, y2):
     return X3, Y3, Z1 * H % P
 
 
-def point_mul(k, pt=G):
+def point_mul_binary(k, pt=G):
+    """Original double-and-add, independent of the fixed-base table."""
     X, Y, Z = 0, 1, 0
     for bit in bin(k)[2:]:
         X, Y, Z = _jac_double(X, Y, Z)
@@ -117,6 +120,54 @@ def point_mul(k, pt=G):
         return None
     zi = pow(Z, -1, P)
     return X * zi * zi % P, Y * zi * zi * zi % P
+
+
+_WINDOW = 10
+
+
+@lru_cache(maxsize=1)
+def _generator_table():
+    """CPU-only rows [j][d] = d * 2**(j * _WINDOW) * G, for signed digits.
+
+    Compute solely from G, with no files, device memory or input keys involved.
+    """
+    rows = []
+    base = G
+    for bit in range(0, 257, _WINDOW):  # include the possible final carry
+        row = [None, base]
+        limit = 1 << min(_WINDOW - 1, 256 - bit)
+        for _ in range(2, limit + 1):
+            row.append(point_add(row[-1], base))
+        rows.append(tuple(row))
+        base = point_add(row[-1], row[-1])
+    return tuple(rows)
+
+
+def point_mul(k, pt=G):
+    """Use signed digits to halve the fixed-base table. Support other bases as before."""
+    if pt != G or k < 0 or k >= N:
+        return point_mul_binary(k, pt)
+    X, Y, Z = 0, 1, 0
+    radix = 1 << _WINDOW
+    half = radix >> 1
+    mask = radix - 1
+    for row in _generator_table():
+        digit = k & mask
+        k >>= _WINDOW
+        if digit > half:
+            k += 1
+            x, y = row[radix - digit]
+            y = P - y
+        elif digit:
+            x, y = row[digit]
+        else:
+            continue
+        X, Y, Z = _jac_add_affine(X, Y, Z, x, y)
+    if Z == 0:
+        return None
+    zi = pow(Z, -1, P)
+    zz = zi * zi % P
+    return X * zz % P, Y * (zz * zi % P) % P
 
 
 # secp256k1 endomorphism: LAMBDA * (x, y) = (BETA * x mod P, y). Together with negation every point
@@ -176,43 +227,129 @@ _RC = [0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x80000000800
        0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
        0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008]
-_ROT = [[0, 36, 3, 41, 18], [1, 44, 10, 45, 2], [62, 6, 43, 15, 61], [28, 55, 25, 21, 56], [27, 20, 39, 8, 14]]
-_M64 = (1 << 64) - 1
 
 
-def _rol(x, n):
-    return ((x << n) | (x >> (64 - n))) & _M64 if n else x
-
-
-def _keccak_f(A):
+def _keccak_flat(state):
+    """Local lanes aXY by column X and row Y. Keep the 24 rounds in a loop."""
+    (a00, a10, a20, a30, a40,
+     a01, a11, a21, a31, a41,
+     a02, a12, a22, a32, a42,
+     a03, a13, a23, a33, a43,
+     a04, a14, a24, a34, a44) = state
+    mask = (1 << 64) - 1
     for rc in _RC:
-        C = [A[x][0] ^ A[x][1] ^ A[x][2] ^ A[x][3] ^ A[x][4] for x in range(5)]
-        D = [C[(x - 1) % 5] ^ _rol(C[(x + 1) % 5], 1) for x in range(5)]
-        A = [[A[x][y] ^ D[x] for y in range(5)] for x in range(5)]
-        B = [[0] * 5 for _ in range(5)]
-        for x in range(5):
-            for y in range(5):
-                B[y][(2 * x + 3 * y) % 5] = _rol(A[x][y], _ROT[x][y])
-        A = [[B[x][y] ^ ((~B[(x + 1) % 5][y]) & B[(x + 2) % 5][y]) for y in range(5)] for x in range(5)]
-        A[0][0] ^= rc
-    return A
+        c0 = a00 ^ a01 ^ a02 ^ a03 ^ a04
+        c1 = a10 ^ a11 ^ a12 ^ a13 ^ a14
+        c2 = a20 ^ a21 ^ a22 ^ a23 ^ a24
+        c3 = a30 ^ a31 ^ a32 ^ a33 ^ a34
+        c4 = a40 ^ a41 ^ a42 ^ a43 ^ a44
+        d0 = c4 ^ (((c1 << 1) & mask) | (c1 >> 63))
+        d1 = c0 ^ (((c2 << 1) & mask) | (c2 >> 63))
+        d2 = c1 ^ (((c3 << 1) & mask) | (c3 >> 63))
+        d3 = c2 ^ (((c4 << 1) & mask) | (c4 >> 63))
+        d4 = c3 ^ (((c0 << 1) & mask) | (c0 >> 63))
+
+        # Rho and pi. Lane (x, y) goes to (y, (2*x + 3*y) % 5).
+        b00 = a00 ^ d0
+        t = a11 ^ d1
+        b10 = ((t << 44) & mask) | (t >> 20)
+        t = a22 ^ d2
+        b20 = ((t << 43) & mask) | (t >> 21)
+        t = a33 ^ d3
+        b30 = ((t << 21) & mask) | (t >> 43)
+        t = a44 ^ d4
+        b40 = ((t << 14) & mask) | (t >> 50)
+        t = a30 ^ d3
+        b01 = ((t << 28) & mask) | (t >> 36)
+        t = a41 ^ d4
+        b11 = ((t << 20) & mask) | (t >> 44)
+        t = a02 ^ d0
+        b21 = ((t << 3) & mask) | (t >> 61)
+        t = a13 ^ d1
+        b31 = ((t << 45) & mask) | (t >> 19)
+        t = a24 ^ d2
+        b41 = ((t << 61) & mask) | (t >> 3)
+        t = a10 ^ d1
+        b02 = ((t << 1) & mask) | (t >> 63)
+        t = a21 ^ d2
+        b12 = ((t << 6) & mask) | (t >> 58)
+        t = a32 ^ d3
+        b22 = ((t << 25) & mask) | (t >> 39)
+        t = a43 ^ d4
+        b32 = ((t << 8) & mask) | (t >> 56)
+        t = a04 ^ d0
+        b42 = ((t << 18) & mask) | (t >> 46)
+        t = a40 ^ d4
+        b03 = ((t << 27) & mask) | (t >> 37)
+        t = a01 ^ d0
+        b13 = ((t << 36) & mask) | (t >> 28)
+        t = a12 ^ d1
+        b23 = ((t << 10) & mask) | (t >> 54)
+        t = a23 ^ d2
+        b33 = ((t << 15) & mask) | (t >> 49)
+        t = a34 ^ d3
+        b43 = ((t << 56) & mask) | (t >> 8)
+        t = a20 ^ d2
+        b04 = ((t << 62) & mask) | (t >> 2)
+        t = a31 ^ d3
+        b14 = ((t << 55) & mask) | (t >> 9)
+        t = a42 ^ d4
+        b24 = ((t << 39) & mask) | (t >> 25)
+        t = a03 ^ d0
+        b34 = ((t << 41) & mask) | (t >> 23)
+        t = a14 ^ d1
+        b44 = ((t << 2) & mask) | (t >> 62)
+
+        # Chi and iota.
+        a00 = b00 ^ (~b10 & b20)
+        a10 = b10 ^ (~b20 & b30)
+        a20 = b20 ^ (~b30 & b40)
+        a30 = b30 ^ (~b40 & b00)
+        a40 = b40 ^ (~b00 & b10)
+        a01 = b01 ^ (~b11 & b21)
+        a11 = b11 ^ (~b21 & b31)
+        a21 = b21 ^ (~b31 & b41)
+        a31 = b31 ^ (~b41 & b01)
+        a41 = b41 ^ (~b01 & b11)
+        a02 = b02 ^ (~b12 & b22)
+        a12 = b12 ^ (~b22 & b32)
+        a22 = b22 ^ (~b32 & b42)
+        a32 = b32 ^ (~b42 & b02)
+        a42 = b42 ^ (~b02 & b12)
+        a03 = b03 ^ (~b13 & b23)
+        a13 = b13 ^ (~b23 & b33)
+        a23 = b23 ^ (~b33 & b43)
+        a33 = b33 ^ (~b43 & b03)
+        a43 = b43 ^ (~b03 & b13)
+        a04 = b04 ^ (~b14 & b24)
+        a14 = b14 ^ (~b24 & b34)
+        a24 = b24 ^ (~b34 & b44)
+        a34 = b34 ^ (~b44 & b04)
+        a44 = b44 ^ (~b04 & b14)
+        a00 ^= rc
+    return [a00, a10, a20, a30, a40,
+            a01, a11, a21, a31, a41,
+            a02, a12, a22, a32, a42,
+            a03, a13, a23, a33, a43,
+            a04, a14, a24, a34, a44]
+
+
+_RATE = struct.Struct("<17Q")
+_DIGEST = struct.Struct("<4Q")
 
 
 def keccak256(data: bytes) -> bytes:
-    rate = 136
+    # Ethereum's Keccak-256 domain byte is 0x01, including the 0x81 one-byte pad.
+    rate = _RATE.size
     msg = bytearray(data) + b"\x01"
-    while len(msg) % rate:
-        msg += b"\x00"
+    msg.extend(bytes(-len(msg) % rate))
     msg[-1] |= 0x80
-    A = [[0] * 5 for _ in range(5)]
+    state = [0] * 25
     for off in range(0, len(msg), rate):
-        block = msg[off:off + rate]
-        for i in range(rate // 8):
-            x, y = i % 5, i // 5
-            A[x][y] ^= int.from_bytes(block[8 * i:8 * i + 8], "little")
-        A = _keccak_f(A)
-    out = b"".join(A[i % 5][i // 5].to_bytes(8, "little") for i in range(4))
-    return out
+        for i, word in enumerate(_RATE.unpack_from(msg, off)):
+            state[i] ^= word
+        state = _keccak_flat(state)
+    return _DIGEST.pack(*state[:4])
 
 # ---------------------------------------------------------------- addresses
 

@@ -196,7 +196,15 @@ class Buffer:
 
     def upload(self, data, offset=0, stream=None):
         n = len(data)
-        src = (ctypes.c_char * n).from_buffer_copy(data) if not isinstance(data, ctypes.Array) else data
+        # c_char_p retains the immutable bytes object. The driver receives
+        # an explicit length, including any embedded NULs. Keep that owner
+        # alive until stream synchronization. Still snapshot mutable buffers.
+        if type(data) is bytes:
+            src = c_char_p(data)
+        elif isinstance(data, ctypes.Array):
+            src = data
+        else:
+            src = (ctypes.c_char * n).from_buffer_copy(data)
         if stream:
             _check(_drv.cuMemcpyHtoDAsync_v2(CUdeviceptr(self.ptr.value + offset), src, c_size_t(n), stream.h), "cuMemcpyHtoDAsync")
             stream.keepalive.append(src)

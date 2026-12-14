@@ -1,0 +1,89 @@
+> test_key_planes
+412452 raw addresses per network, all variants OK
+eth 4 nonempty comparisons with debug off OK
+tron 7 nonempty comparisons with debug off OK
+ALL OK
+> test_verifier
+OK: 80 synthetic reports, 4 sessions, 54 ordered records, one writer
+> test_seed_edges
+tron 259 full seeds against hashlib, 5 account-0 addresses OK
+eth 257 full seeds against hashlib, 5 account-0 addresses OK
+65537 full seeds against control OK
+ALL OK
+> test_patterns
+ALL OK
+> test_cpu
+ALL OK
+> test_gpu
+GPU: {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 103, 'seed_local': 256, 'derive_regs': 128, 'derive_local': 3920, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.0}
+[eth] batch 8192 x 1 addresses in 0.021s
+  seeds checked 512, mismatches 0
+  addresses checked 64, mismatches 0
+  rules: gpu 61 hits, cpu 61, per rule [1, 1, 1, 13, 22, 23], ending test off: ok
+[eth] batch 8192 x 5 addresses in 0.020s
+  addresses checked 80, mismatches 0
+  rules: gpu 324 hits, cpu 324, per rule [1, 1, 1, 56, 118, 147], ending test off: ok
+[tron] batch 8192 x 1 addresses in 0.020s
+  seeds checked 512, mismatches 0
+  addresses checked 64, mismatches 0
+  rules: gpu 231 hits, cpu 231, per rule [1, 1, 1, 1, 78, 149], ending test on: ok
+[tron] batch 8192 x 5 addresses in 0.020s
+  addresses checked 80, mismatches 0
+  rules: gpu 1004 hits, cpu 1004, per rule [1, 1, 1, 1, 286, 714], ending test on: ok
+ALL OK
+> test_fast_paths
+raw filters OK, including 4419 TRON run samples
+eth 21 chunk and block boundaries OK
+eth 100 chunk and block boundaries OK
+tron 21 chunk and block boundaries OK
+tron 100 chunk and block boundaries OK
+ALL OK
+> test_field
+FE_ASM=1: 67989 pairs (1339 of them need the cold fix-up), mismatches {'mul': 0, 'add': 0, 'sub': 0, 'inv': 0}
+ALL OK
+> test_match
+[eth #0] gpu 1054 (count 1054) cpu 1054  per rule [139, 164, 115, 157, 37, 129, 156, 157]  prefilters [1, 1, 4, 1, 1, 5, 1, 1]  ending test off  passed on 3.130%
+[eth #1] gpu 2208 (count 2208) cpu 2208  per rule [139, 164, 23, 115, 157, 317, 1256, 37]  prefilters [1, 1, 9, 4, 1, 0, 11, 1]  ending test off  passed on 100.000%
+[eth #2] gpu 5114 (count 5114) cpu 5114  per rule [2280, 2322, 512]  prefilters [1, 1, 13]  ending test off  passed on 100.000%
+[eth #3] gpu 318 (count 318) cpu 318  per rule [64, 73, 70, 0, 111]  prefilters [7, 8, 7, 8, 7]  ending test off  passed on 2.028%
+[eth #4] gpu 19833 (count 19833) cpu 19833  per rule [261, 197, 816, 5946, 2318, 10295]  prefilters [0, 0, 0, 0, 0, 0]  ending test off  passed on 100.000%
+[tron #0] gpu 1730 (count 1730) cpu 1730  per rule [1605, 59, 29, 0, 0, 37]  prefilters [2, 2, 2, 3, 2, 2]  ending test off  passed on 4.700%
+[tron #1] gpu 3016 (count 3016) cpu 3016  per rule [1605, 59, 650, 29, 18, 356, 299, 0]  prefilters [2, 2, 2, 2, 0, 0, 0, 3]  ending test off  passed on 100.000%
+[tron #2] gpu 434 (count 434) cpu 434  per rule [108, 225, 101]  prefilters [2, 2, 2]  ending test off  passed on 3.598%
+[tron #3] gpu 2332 (count 2332) cpu 2332  per rule [40, 171, 191, 218, 1712]  prefilters [0, 0, 0, 0, 0]  ending test off  passed on 100.000%
+[tron #4] gpu 39 (count 39) cpu 39  per rule [1, 1, 1, 1, 1, 32, 1, 1]  prefilters [6, 6, 6, 6, 6, 2, 6, 6]  ending test on  passed on 1.459%
+[tron #5] gpu 1 (count 1) cpu 1  per rule [0, 0, 1]  prefilters [6, 6, 6]  ending test on  passed on 11.352%
+[tron #6] gpu 14 (count 14) cpu 14  per rule [1, 13]  prefilters [6, 0]  ending test off  passed on 100.000%
+ALL OK
+> test_keys
+GPU: {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 103, 'seed_local': 256, 'derive_regs': 128, 'derive_local': 3920, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.0}
+[eth] 256 threads x 6156 keys, checked 192, mismatches 0, duplicates 0
+[tron] 256 threads x 6156 keys, checked 192, mismatches 0, duplicates 0
+ALL OK
+> test_search
+engine: idle {'name': 'NVIDIA GeForce RTX 5070 Ti', 'arch': 'sm_120', 'sms': 70, 'seed_regs': 103, 'seed_local': 256, 'derive_regs': 128, 'derive_local': 3920, 'key_regs': 128, 'key_local': 9648, 'window_bits': 19, 'table_bytes': 436239488, 'compile_s': 0.0}
+[eth x1] rate 946,118 addr/s (946,118 phrases/s) checked 1,935,360 found 541 dropped 0 mismatch 0 wrong records 0  account indexes seen: [0] max 0
+[eth x20] rate 18,487,953 addr/s (924,398 phrases/s) checked 37,990,400 found 1138 dropped 0 mismatch 0 wrong records 0  account indexes seen: [0, 1, 2, 3, 4, 5]... max 19
+[tron x1] rate 987,239 addr/s (987,239 phrases/s) checked 2,186,240 found 3808 dropped 90953 mismatch 0 wrong records 0  account indexes seen: [0] max 0
+[tron x10] rate 9,133,793 addr/s (913,379 phrases/s) checked 20,787,200 found 3552 dropped 11859 mismatch 0 wrong records 0  account indexes seen: [0, 1, 2, 3, 4, 5]... max 9
+[auto-stop seed, after 3] state idle, found 3, reason found, not saved after the stop 516, clock 0.26s -> 0.26s: ok
+[auto-stop key, after 2] state idle, found 2, reason found, not saved after the stop 1534, clock 0.26s -> 0.26s: ok
+[auto-stop seed, after never] state idle, found 4224, reason None, not saved after the stop 0, clock 2.57s -> 2.57s: ok
+[patterns keep saving] hits per rule [4, 14], modes ['collect', 'collect'], thresholds [5, 6], still running before the stop: True: ok
+ALL OK
+> test_keymode
+engine: idle
+[eth] rate 2547 M/s checked 5.4 G found 311 mismatch 0 dropped 0 related_skipped 0
+    best 6 hits 310
+    best 10 hits 1
+[tron] rate 2640 M/s checked 5.8 G found 1230 mismatch 0 dropped 0 related_skipped 0
+    best 4 hits 1227
+    best 7 hits 3
+checked both networks True
+
+extra checks
+seed SASS (4017, Counter({'SHF.R.W.U32': 1538, 'LOP3.LUT': 885, 'IADD': 643, 'IMAD.X': 643, 'SHF.R.U32.HI': 118, 'IADD.64': 84, 'UMOV.64': 81, 'LDS.64': 10, 'MOV': 7, 'ULOP3.LUT': 2, 'BRA.U': 2, 'USHF.L.U32': 1, 'UMOV': 1, 'UIADD3': 1, 'UISETP.GE.U32.AND': 1}))
+CUDA upload / embedded zeros / offset / lifetime OK
+fallback on sm_120, both networks / 1 and 5 OK
+PBKDF2_GEN=0 on sm_120, both networks / 1 and 5 OK
+ALL OK

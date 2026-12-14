@@ -6,6 +6,7 @@ keys, ~2.4 G/s). In seed mode the first `addresses` accounts of every phrase are
 (m/44'/coin'/0'/0/0 .. addresses-1); a phrase costs 2048 PBKDF2 rounds, an extra address almost nothing.
 In key mode every GPU thread walks a contiguous range around its own random 256-bit base key; at most
 one key per range is kept, so no two saved keys are related by a known factor or offset."""
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import os
@@ -30,6 +31,8 @@ RATE_GUESS = {"seed": 8e5, "key": 2.2e9}   # phrases/s, keys/s: sizes the first 
 MAX_ADDRESSES = 100                        # seed mode: accounts checked per phrase (UI limit)
 MAX_STOP_AFTER = 1000                      # auto-stop: at most this many wallets per search
 VERIFY_QUEUE = 512
+VERIFY_WORKERS = min(4, os.cpu_count() or 1)
+VERIFY_BATCH = 32
 
 
 class Store:
@@ -67,6 +70,7 @@ class Searcher:
         self.error = None
         self.lock = threading.Lock()
         self.stop_evt = threading.Event()
+        self._closing = False
         self.thread = None
         self.session = None
         self.verify_q = queue.Queue(VERIFY_QUEUE)
@@ -126,6 +130,8 @@ class Searcher:
         lang = patterns.lang_of(cfg.get("lang"))    # of the error messages and of the rule names saved with the finds
         tr = lambda ru, en: en if lang == "en" else ru   # noqa: E731
         with self.lock:
+            if self._closing:
+                raise RuntimeError(tr("приложение завершает работу", "application is shutting down"))
             if self.state != "idle":
                 raise RuntimeError(tr(f"нельзя запустить: состояние {self.state}", f"cannot start: the state is {self.state}"))
             network, rules = self.validate(cfg)
@@ -166,14 +172,18 @@ class Searcher:
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
 
-    def stop(self):
-        self.stop_evt.set()
-        t = self.thread
-        if t:
-            t.join(timeout=10)
+    def stop(self, *, shutdown=False):
         with self.lock:
-            if self.state == "running":
-                self.state = "idle"
+            if shutdown:
+                self._closing = True
+            self.stop_evt.set()
+            t = self.thread
+        # Only the producer can set idle. A timeout must not let a new
+        # session reuse its GPU buffers while it still drains a batch.
+        if t:
+            t.join(timeout=None if shutdown else 10)
+        if shutdown:
+            self.verify_q.join()
 
     # ------------------------------------------------------------ loop
     def _thresholds(self):
@@ -193,7 +203,7 @@ class Searcher:
         target = rate * INTENSITY[s["intensity"]]
         if s["mode"] == "key":   # batches per thread chain (each batch = keys_per_batch keys per thread)
             per_round = self.engine.key_threads() * self.engine.keys_per_batch
-            return max(1, min(int(target / per_round + 0.5), 4096))
+            return max(1, min(int(target / per_round + 0.5), self.engine.key_batch_limit(len(s["rules"]))))
         wave = self.engine.wave_size()   # seed phrases per batch
         n = int(target / s["naddr"] / wave + 0.5) * wave
         return max(wave, min(n, self.engine.batch))
@@ -249,9 +259,14 @@ class Searcher:
         if cnt > len(hits):
             s["dropped"] += cnt - len(hits)
         by_rule = {}
+        lanes = len(entropy) // 32
+        per_lane = s["batch"] // lanes if lanes else 0
         for gid, ri, sc, off in hits:
-            if ri < len(s["rules"]):
-                by_rule.setdefault(ri, []).append((sc, gid, off))
+            # A corrupt index must never turn an empty slice into a key.
+            if not (0 <= gid < lanes and 0 <= off < per_lane and 0 <= ri < len(s["rules"])):
+                s["mismatch"] += 1
+                continue
+            by_rule.setdefault(ri, []).append((sc, gid, off))
         used = set()   # key mode: thread chains already used in this batch
         changed = False
         for ri, lst in by_rule.items():
@@ -292,41 +307,81 @@ class Searcher:
 
     # ------------------------------------------------------------ verification
     def _verifier(self):
-        while True:
-            s, (kind, secret), ri, gpu_score = self.verify_q.get()
-            try:
-                if s["stop_after"] and s["found"] >= s["stop_after"]:
-                    s["after_stop"] += 1      # the search already has what it was asked for
-                    continue
-                rule = s["rules"][ri]
-                if kind == "key":
-                    w = ref.wallet_from_privkey(secret, s["network"])
+        # OpenSSL releases the GIL during PBKDF2. Start workers lazily, only
+        # for queued seed hits. Never delay a single hit to fill a batch.
+        with ThreadPoolExecutor(max_workers=VERIFY_WORKERS, thread_name_prefix="bip39") as pool:
+            while True:
+                job = self.verify_q.get()
+                s, (kind, _), _, _ = job
+                left = s["stop_after"] - s["found"] if s["stop_after"] else VERIFY_BATCH
+                if kind != "seed" or left <= 1 or VERIFY_WORKERS == 1 or self.verify_q.empty():
+                    self._verify_one(job)
                 else:
-                    w = ref.wallet_from_entropy(secret[0], s["network"], secret[1])
-                sc, spans = patterns.score(rule, w["address"], s["network"])
-                if sc != gpu_score:
-                    s["mismatch"] += 1
-                    continue
-                rec = {
-                    "time": datetime.datetime.now().isoformat(timespec="seconds"),
-                    "kind": kind, "network": s["network"], "address": w["address"], "mnemonic": w["mnemonic"],
-                    "private_key": w["private_key"], "path": w["path"], "index": w.get("index"),
-                    "rule": patterns.describe(rule, s["network"], s["lang"]), "score": sc, "spans": spans,
-                    "rule_def": patterns.rule_def(rule),    # lets the UI name the rule in the other language too
-                }
-                self.store.append(rec)
-                with self.lock:
-                    self.results.append(rec)
-                s["hits"][ri] += 1
-                s["found"] += 1
-                if s["stop_after"] and s["found"] >= s["stop_after"]:
-                    s["stop_reason"] = "found"
-                    with self.lock:     # start() swaps the session under the same lock
-                        if s is self.session:
-                            self.stop_evt.set()
-            except Exception:  # noqa: BLE001
+                    self._verify_batch(pool, job, min(VERIFY_BATCH, left))
+
+    def _verify_batch(self, pool, first, limit):
+        # Bound outstanding work independently of the size of the hit queue.
+        # Jobs can straddle two searches, so always use the job's own session.
+        jobs = [first]
+        for _ in range(limit - 1):
+            try:
+                jobs.append(self.verify_q.get_nowait())
+            except queue.Empty:
+                break
+        pending = []
+        for s, (kind, secret), _, _ in jobs:
+            future = None
+            if kind == "seed" and (not s["stop_after"] or s["found"] < s["stop_after"]):
+                try:
+                    future = pool.submit(ref.wallet_from_entropy, secret[0], s["network"], secret[1])
+                except RuntimeError:
+                    # A worker could not start. _verify_one can still derive
+                    # this job synchronously and keep the writer alive.
+                    pass
+            pending.append(future)
+        # One writer rechecks score and stop_after, then commits in FIFO order.
+        for job, future in zip(jobs, pending):
+            self._verify_one(job, future)
+
+    def _verify_one(self, job, future=None):
+        s, (kind, secret), ri, gpu_score = job
+        try:
+            if s["stop_after"] and s["found"] >= s["stop_after"]:
+                s["after_stop"] += 1      # the search already has what it was asked for
+                return
+            rule = s["rules"][ri]
+            if future is not None:
+                w = future.result()
+            elif kind == "key":
+                w = ref.wallet_from_privkey(secret, s["network"])
+            else:
+                w = ref.wallet_from_entropy(secret[0], s["network"], secret[1])
+            sc, spans = patterns.score(rule, w["address"], s["network"])
+            if sc != gpu_score:
                 s["mismatch"] += 1
-                traceback.print_exc()
+                return
+            rec = {
+                "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                "kind": kind, "network": s["network"], "address": w["address"], "mnemonic": w["mnemonic"],
+                "private_key": w["private_key"], "path": w["path"], "index": w.get("index"),
+                "rule": patterns.describe(rule, s["network"], s["lang"]), "score": sc, "spans": spans,
+                "rule_def": patterns.rule_def(rule),    # lets the UI name the rule in the other language too
+            }
+            self.store.append(rec)
+            with self.lock:
+                self.results.append(rec)
+            s["hits"][ri] += 1
+            s["found"] += 1
+            if s["stop_after"] and s["found"] >= s["stop_after"]:
+                s["stop_reason"] = "found"
+                with self.lock:     # start() swaps the session under the same lock
+                    if s is self.session:
+                        self.stop_evt.set()
+        except Exception:  # noqa: BLE001
+            s["mismatch"] += 1
+            traceback.print_exc()
+        finally:
+            self.verify_q.task_done()
 
     # ------------------------------------------------------------ status
     def results_since(self, since, lang=None):
@@ -357,6 +412,6 @@ class Searcher:
                 "elapsed": (s["ended"] or time.time()) - s["started"], "running": s["ended"] is None,
                 "batch": s["batch"], "dropped": s["dropped"],
                 "mismatch": s["mismatch"], "found": s["found"], "rules": rules,
-                "queue": self.verify_q.qsize(),
+                "queue": self.verify_q.unfinished_tasks,  # includes the active group
             }
         return st

@@ -1,0 +1,109 @@
+s -                                                regs=232 lmem=256 pbkdf=0.88199
+s GEN_KADD=1                                       regs=209 lmem=256 pbkdf=0.89662
+s GEN_MADD=1                                       regs=230 lmem=256 pbkdf=0.58124
+s GEN_KADD=1,GEN_MADD=1                            regs=205 lmem=256 pbkdf=0.55503
+s SEED_THREADS=64                                  regs=232 lmem=256 pbkdf=0.85555
+s SEED_THREADS=128                                 regs=232 lmem=256 pbkdf=0.90241
+s SEED_THREADS=96                                  regs=232 lmem=256 pbkdf=0.72191
+s SEED_THREADS=192                                 regs=232 lmem=256 pbkdf=0.70624
+s SEED_THREADS=128,SEED_MINBLOCKS=3                regs=168 lmem=256 pbkdf=0.88052
+s SEED_THREADS=128,SEED_MINBLOCKS=4                regs=128 lmem=272 pbkdf=0.89751
+s ROT_MODE=0                                       regs=236 lmem=256 pbkdf=0.91295
+s GEN_XADD=0                                       regs=235 lmem=256 pbkdf=0.84787
+s -                                                regs=232 lmem=256 pbkdf=0.89004
+k -                                                regs=128 lmem=17856 eth_prefix=2380.81135 tron_prefix=2555.13196
+k KECCAK_FUSE=1                                    regs=128 lmem=17856 eth_prefix=2359.75965 tron_prefix=2596.50967
+k KECCAK_FUSE=1,KECCAK_UNROLL=6                    regs=128 lmem=17888 eth_prefix=2444.68505 tron_prefix=2388.65818
+k KECCAK_UNROLL=6                                  regs=128 lmem=17888 eth_prefix=2276.88488 tron_prefix=2392.36725
+k KEY_BATCH=128                                    regs=128 lmem=5568 eth_prefix=2444.64196 tron_prefix=2450.2907
+k KEY_BATCH=256                                    regs=128 lmem=9664 eth_prefix=2458.34849 tron_prefix=2621.31621
+k KEY_THREADS=128                                  regs=255 lmem=17408 eth_prefix=2285.33911 tron_prefix=2292.28569
+k KEY_THREADS=128,KEY_MINBLOCKS=3                  regs=168 lmem=17696 eth_prefix=2505.15909 tron_prefix=2457.44819
+k KEY_THREADS=64,KEY_MINBLOCKS=6                   regs=168 lmem=17696 eth_prefix=2441.72454 tron_prefix=2416.0174
+k KEY_MINBLOCKS=1                                  regs=255 lmem=17408 eth_prefix=2454.61362 tron_prefix=2479.72784
+k KEY_MINBLOCKS=3                                  regs=80 lmem=18176 eth_prefix=2536.37254 tron_prefix=2472.59667
+k -                                                regs=128 lmem=17856 eth_prefix=2417.11873 tron_prefix=2642.84801
+s -                                                regs=232 lmem=256 pbkdf=0.86206
+s GEN_ADD3=1                                       regs=204 lmem=256 pbkdf=0.9072
+s GEN_ADD3=2                                       regs=226 lmem=256 pbkdf=0.91995
+s GEN_ADD3=4                                       regs=232 lmem=256 pbkdf=0.91068
+s GEN_ADD3=7                                       regs=205 lmem=256 pbkdf=0.87995
+s GEN_LATE=1                                       regs=246 lmem=256 pbkdf=0.89612
+s SEED_COMPACT=1                                   regs=206 lmem=256 pbkdf=0.87389
+s SEED_COMPACT=1,GEN_KADD=1                        regs=217 lmem=256 pbkdf=0.90628
+s GEN_KADD=1,ROT_MODE=0                            regs=205 lmem=256 pbkdf=0.92205
+s GEN_KADD=1,SEED_THREADS=128                      regs=209 lmem=256 pbkdf=0.8905
+s SEED_THREADS=128,ROT_MODE=0                      regs=236 lmem=256 pbkdf=0.86095
+s -                                                regs=232 lmem=256 pbkdf=0.89243
+d -                                                regs=64 lmem=3952 1=32.93709 20=129.28275 100=142.20397
+d FE_SQR=1                                         regs=64 lmem=3952 1=37.40238 20=135.01291 100=152.3363
+d DERIVE_CHUNK=20                                  regs=64 lmem=4464 1=31.8676 20=126.9613 100=145.75427
+d DERIVE_CHUNK=32                                  regs=64 lmem=6000 1=35.29789 20=131.99319 100=147.39492
+d DERIVE_CHUNK=10                                  regs=64 lmem=3184 1=32.79277 20=127.60812 100=145.87341
+d EC_WBITS=15                                      regs=64 lmem=3952 1=31.11245 20=122.5391 100=141.03139
+d EC_WBITS=17                                      regs=64 lmem=3952 1=34.6537 20=137.52539 100=154.97784
+d DERIVE_MINBLOCKS=3                               regs=80 lmem=3872 1=34.74741 20=138.71709 100=160.32247
+d DERIVE_MINBLOCKS=5                               regs=48 lmem=4688 1=23.7125 20=70.77186 100=76.46137
+d -                                                regs=64 lmem=3952 1=34.78016 20=138.97772 100=153.97963
+d -                                                regs=64 lmem=3952 1=34.39454 20=136.22831 100=151.12191
+d FE_SQR=1,FE_MAD=1                                regs=64 lmem=3952 1=36.19814 20=137.49549 100=152.54523
+d FE_SQR=1,FE_MAD=2                                regs=64 lmem=3952 1=39.11444 20=141.64312 100=164.69986
+d FE_SQR=1,DERIVE_MINBLOCKS=3                      regs=80 lmem=3872 1=37.1246 20=149.91537 100=165.91747
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20      regs=80 lmem=4384 1=37.17695 20=152.50427 100=171.00127
+d FE_SQR=1,DERIVE_MINBLOCKS=3,EC_WBITS=18          regs=80 lmem=3872 1=37.51573 20=156.88606 100=177.32817
+d FE_SQR=1,DERIVE_MINBLOCKS=3,EC_WBITS=17          regs=80 lmem=3872 1=37.64485 20=147.68042 100=167.02743
+d FE_SQR=1,DERIVE_MINBLOCKS=3,EC_WBITS=19          regs=80 lmem=3872 1=40.14513 20=162.50201 100=185.42149
+d -                                                regs=64 lmem=3952 1=35.9222 20=136.29211 100=154.55954
+k -                                                regs=128 lmem=17856 eth_prefix=2557.34074 tron_prefix=2603.6106
+k KECCAK_UNROLL=4                                  regs=128 lmem=17888 eth_prefix=2571.45809 tron_prefix=2487.23192
+k KECCAK_FUSE=1,KECCAK_UNROLL=4                    regs=128 lmem=17888 eth_prefix=2495.95052 tron_prefix=2566.30597
+k KECCAK_FUSE=1,KECCAK_UNROLL=8                    regs=128 lmem=17856 eth_prefix=2629.89191 tron_prefix=2645.20105
+k KECCAK_FUSE=1,KEY_BATCH=256,FE_SQR=1             regs=128 lmem=9664 eth_prefix=2608.33897 tron_prefix=2623.01671
+k KECCAK_FUSE=1,KEY_BATCH=128,FE_SQR=1             regs=128 lmem=5568 eth_prefix=2556.78795 tron_prefix=2682.0257
+k KEY_BATCH=256,FE_SQR=1                           regs=128 lmem=9664 eth_prefix=2576.6776 tron_prefix=2642.74704
+k KEY_BATCH=256,KEY_MINBLOCKS=3,FE_SQR=1           regs=80 lmem=9984 eth_prefix=2590.1594 tron_prefix=2637.50634
+k -                                                regs=128 lmem=17856 eth_prefix=2504.93784 tron_prefix=2625.65864
+s -                                                regs=232 lmem=256 pbkdf=0.90511
+s GEN_KADD=1                                       regs=209 lmem=256 pbkdf=0.92466
+s GEN_KADD=1,GEN_CROT=1                            regs=205 lmem=256 pbkdf=0.91903
+s GEN_CROT=1                                       regs=236 lmem=256 pbkdf=0.94387
+s GEN_PERM=1                                       regs=232 lmem=256 pbkdf=0.92782
+s GEN_PERM=1,GEN_KADD=1                            regs=209 lmem=256 pbkdf=0.93914
+s GEN_ADD3=2,GEN_KADD=1                            regs=207 lmem=256 pbkdf=0.93943
+s GEN_ADD3=4,GEN_KADD=1                            regs=206 lmem=256 pbkdf=0.91988
+s GEN_KADD=1,GEN_CROT=1,GEN_ADD3=4                 regs=206 lmem=256 pbkdf=0.94607
+s -                                                regs=232 lmem=256 pbkdf=0.93531
+d -                                                regs=64 lmem=3952 1=36.18472 20=134.12384 100=152.12022
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2 regs=80 lmem=4384 1=38.56874 20=159.25959 100=180.34675
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_BINARY_INV=1 regs=80 lmem=4384 1=41.91091 20=162.93747 100=181.84364
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=19 regs=80 lmem=4384 1=40.75938 20=175.98208 100=198.13633
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=20 regs=80 lmem=4384 1=43.78456 20=176.42398 100=196.37348
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=19,EC_BINARY_INV=1 regs=80 lmem=4384 1=41.00756 20=168.19719 100=188.92096
+d -                                                regs=64 lmem=3952 1=33.35618 20=126.2971 100=144.03709
+k -                                                regs=128 lmem=17840 eth_prefix=2556.43264 eth_runboth=2390.00749 eth_runany=2281.10918 eth_any=2319.92678 eth_count=2342.28956 tron_prefix=2429.14722 tron_suffix6=1290.46731 tron_suffix7=2318.30266 tron_runany=2113.86049
+k TRON_GROUPS=1                                    regs=128 lmem=17840 eth_prefix=2410.0232 eth_runboth=2392.31386 eth_runany=2307.62451 eth_any=2376.30682 eth_count=2495.29297 tron_prefix=2638.06076 tron_suffix6=1223.24376 tron_suffix7=2303.42011 tron_runany=2219.98345
+k TRON_GROUPS=1,KECCAK_FUSE=1,KECCAK_UNROLL=8,FE_SQR=1,FE_MAD=2,KEY_BATCH=256 regs=128 lmem=9648 eth_prefix=2427.27536 eth_runboth=2514.43455 eth_runany=2292.39741 eth_any=2225.24807 eth_count=2409.90498 tron_prefix=2447.20902 tron_suffix6=1323.41521 tron_suffix7=2274.93651 tron_runany=2206.58814
+d -                                                regs=64 lmem=3904 1=32.2574 20=135.56002 100=148.44179
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=19,EC_TREE_INV=1 regs=80 lmem=4320 1=41.64138 20=166.67807 100=190.25516
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=19,EC_TREE_INV=1,EC_BINARY_INV=1 regs=80 lmem=4320 1=46.43294 20=171.70999 100=192.83307
+d FE_SQR=1,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,FE_MAD=2,EC_WBITS=19,EC_TREE_INV=1,GEN_KADD=1,GEN_ADD3=2 regs=80 lmem=4320 1=43.26392 20=169.32396 100=191.6865
+d -                                                regs=64 lmem=3904 1=35.69053 20=126.75752 100=149.00083
+k TRON_PACK=1                                      regs=128 lmem=17840 eth_prefix=2572.5943 tron_prefix=2563.96177 tron_suffix6=1993.30213 tron_suffix7=2176.64856 tron_runany=2099.63296
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2                    regs=128 lmem=17840 eth_prefix=2514.64499 tron_prefix=2539.85821 tron_suffix6=2056.97787 tron_suffix7=2318.0006 tron_runany=2190.61588
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256      regs=128 lmem=9648 eth_prefix=2578.04925 tron_prefix=2454.31026 tron_suffix6=2113.82165 tron_suffix7=2337.53412 tron_runany=2189.63906
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,KECCAK_FUSE=1 regs=128 lmem=9648 eth_prefix=2538.53126 tron_prefix=2452.47551 tron_suffix6=2195.43528 tron_suffix7=2294.76225 tron_runany=2201.00638
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,KECCAK_FUSE=1,KECCAK_UNROLL=8 regs=128 lmem=9648 eth_prefix=2427.91402 tron_prefix=2436.42026 tron_suffix6=2294.09297 tron_suffix7=2382.74419 tron_runany=2219.20137
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,TRON_GROUPS=1 regs=128 lmem=9648 eth_prefix=2454.59036 tron_prefix=2530.56067 tron_suffix6=2192.97314 tron_suffix7=2346.34863 tron_runany=2148.49289
+k -                                                regs=128 lmem=17840 eth_prefix=2457.62629 tron_prefix=2462.3099 tron_suffix6=1288.5231 tron_suffix7=2171.50617 tron_runany=2258.58624
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256      regs=128 lmem=9648 eth_prefix=2461.44125 tron_prefix=2600.63109 tron_suffix6=2060.93031 tron_suffix7=2199.36481 tron_suffix8=2333.42119 tron_runend=2064.42456
+k TRON_PACK=2,FE_SQR=1,FE_MAD=2,KEY_BATCH=256      regs=128 lmem=9648 eth_prefix=2440.69525 tron_prefix=2490.75176 tron_suffix6=2116.06651 tron_suffix7=2515.02465 tron_suffix8=2492.9047 tron_runend=2061.77194
+k TRON_PACK=2,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,KECCAK_FUSE=1 regs=128 lmem=9648 eth_prefix=2556.81674 tron_prefix=2484.06627 tron_suffix6=2182.82754 tron_suffix7=2323.84832 tron_suffix8=2544.6877 tron_runend=2125.09562
+k TRON_PACK=2,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,KECCAK_FUSE=1,KECCAK_UNROLL=8 regs=128 lmem=9648 eth_prefix=2543.25038 tron_prefix=2476.39328 tron_suffix6=2264.04119 tron_suffix7=2470.4206 tron_suffix8=2409.42229 tron_runend=2095.01881
+k TRON_PACK=2,FE_SQR=1,FE_MAD=2,KEY_BATCH=128,KECCAK_FUSE=1 regs=128 lmem=5552 eth_prefix=2511.99424 tron_prefix=2620.69306 tron_suffix6=2054.74178 tron_suffix7=2427.18824 tron_suffix8=2537.18321 tron_runend=2060.01427
+k TRON_PACK=2,FE_SQR=1,FE_MAD=2,KEY_BATCH=256,KEY_MINBLOCKS=3 regs=80 lmem=9888 eth_prefix=2498.28308 tron_prefix=2600.34808 tron_suffix6=2030.95503 tron_suffix7=2463.00476 tron_suffix8=2462.42199 tron_runend=2071.0553
+k TRON_PACK=1,FE_SQR=1,FE_MAD=2,KEY_BATCH=256      regs=128 lmem=9648 eth_prefix=2542.56749 tron_prefix=2486.19085 tron_suffix6=2072.51505 tron_suffix7=2222.66925 tron_suffix8=2566.8442 tron_runend=1986.2963
+d FE_SQR=1,FE_MAD=2,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,EC_WBITS=19,GEN_ADD3=2 regs=80 lmem=4320 1=39.00856 20=167.38365 100=199.70335
+d FE_SQR=1,FE_MAD=2,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,EC_WBITS=19,GEN_ADD3=2,EC_TREE_INV=1 regs=80 lmem=4320 1=43.01521 20=174.23937 100=197.41211
+d FE_SQR=1,FE_MAD=2,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,EC_WBITS=19,GEN_KADD=1,EC_TREE_INV=1 regs=80 lmem=4320 1=39.6607 20=174.81016 100=197.51618
+d FE_SQR=1,FE_MAD=2,DERIVE_MINBLOCKS=3,DERIVE_CHUNK=20,EC_WBITS=19,GEN_KADD=1 regs=80 lmem=4320 1=41.80658 20=167.09842 100=197.68012
+d -                                                regs=64 lmem=3904 1=34.73187 20=129.74 100=153.3149

@@ -22,7 +22,7 @@ def main(n=8192, check_seeds=512, check_addr=64, naddr=5, options=None):
     dbg = cuda.Buffer(n * naddr * 20)
     ok = True
     for net in ("eth", "tron"):
-        for na in (1, naddr):
+        for na in dict.fromkeys((1, naddr)):
             eng.set_rules([], False)
             t = time.time()
             eng.launch(0, entropy, net, dbg=dbg, naddr=na)
@@ -41,7 +41,7 @@ def main(n=8192, check_seeds=512, check_addr=64, naddr=5, options=None):
                     if gpu_seed != ref.mnemonic_to_seed(mn):
                         bad += 1
                         if bad < 4:
-                            print("  SEED MISMATCH", i, mn)
+                            print("  SEED MISMATCH", i)
                 print(f"  seeds checked {len(idx)}, mismatches {bad}")
                 ok &= bad == 0
             bad = 0
@@ -57,7 +57,8 @@ def main(n=8192, check_seeds=512, check_addr=64, naddr=5, options=None):
                         print("  ADDR MISMATCH", i, j, w["address"], exp)
             print(f"  addresses checked {len(picks)}, mismatches {bad}")
             ok &= bad == 0
-        ok &= check_rules(eng, net, entropy, n, naddr, dbg)
+            # The single-address kernel has its own reporting path.
+            ok &= check_rules(eng, net, entropy, n, na, dbg)
     print("ALL OK" if ok else "FAILED")
     return ok
 

@@ -111,12 +111,63 @@ bip39_seed(const uint4 *__restrict__ entropy, u64 *__restrict__ seeds, u32 n)
         for (int k = 0; k < 8; k++) t[k] = u[k];
     }
 
-    // ---- U2..U2048: the hot loop, 2 SHA-512 compressions per iteration
+    // ---- U2..U2048: two SHA-512 compressions per HMAC
     u64 ipre[5], opre[5];
 #if PBKDF2_GEN
     sha512_pre(ist, ipre);
     sha512_pre(ost, opre);
 #endif
+#if PBKDF2_GEN && PBKDF2_XOR && PBKDF2_SHARED && SEED_THREADS <= 256
+    // Two 10-word contexts per thread, 40 KiB per block of 256. Each
+    // thread reads only what it wrote, including in the partial last block.
+    // Keep just the two round-0 sums. Rounds 1..3 use the normal
+    // round constants, so no context words toggle in registers.
+    __shared__ volatile u64 ctx[10][2][SEED_THREADS];
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        ctx[k][0][threadIdx.x] = ist[k];
+        ctx[k][1][threadIdx.x] = ost[k];
+    }
+#pragma unroll
+    for (int k = 0; k < 2; ++k) {
+        ctx[8 + k][0][threadIdx.x] = ipre[k];
+        ctx[8 + k][1][threadIdx.x] = opre[k];
+    }
+#pragma unroll 1
+    for (int step = 0; step < 2 * (2048 - 1); ++step) {
+        const int phase = step & 1;
+        u64 s[8], pre[5] = {};
+#pragma unroll
+        for (int k = 0; k < 8; ++k) s[k] = ctx[k][phase][threadIdx.x];
+#pragma unroll
+        for (int k = 0; k < 2; ++k) pre[k] = ctx[8 + k][phase][threadIdx.x];
+        SHA512_64(s, pre, u);
+        if (step & 1) {
+#pragma unroll
+            for (int k = 0; k < 8; ++k) t[k] ^= u[k];
+        }
+    }
+#elif PBKDF2_GEN && PBKDF2_XOR
+    // A single compression body. Save the difference between the two
+    // constant contexts once per phrase. XOR switches either way since
+    // inner ^ (inner ^ outer) == outer, and vice versa.
+#pragma unroll
+    for (int k = 0; k < 8; ++k) ost[k] ^= ist[k];
+#pragma unroll
+    for (int k = 0; k < 5; ++k) opre[k] ^= ipre[k];
+#pragma unroll 1
+    for (int step = 0; step < 2 * (2048 - 1); ++step) {
+        SHA512_64(ist, ipre, u);
+#pragma unroll
+        for (int k = 0; k < 8; ++k) ist[k] ^= ost[k];
+#pragma unroll
+        for (int k = 0; k < 5; ++k) ipre[k] ^= opre[k];
+        if (step & 1) {  // only the outer compression completes a U value
+#pragma unroll
+            for (int k = 0; k < 8; ++k) t[k] ^= u[k];
+        }
+    }
+#else
 #pragma unroll 1
     for (int it = 1; it < 2048; it++) {
         SHA512_64(ist, ipre, u);
@@ -124,6 +175,7 @@ bip39_seed(const uint4 *__restrict__ entropy, u64 *__restrict__ seeds, u32 n)
 #pragma unroll
         for (int k = 0; k < 8; k++) t[k] ^= u[k];
     }
+#endif
 
     u64 *out = seeds + (u64)gid * 8;
 #pragma unroll

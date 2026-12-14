@@ -4,6 +4,7 @@ import glob
 import hashlib
 import os
 import struct
+import tempfile
 import time
 
 import cuda
@@ -26,6 +27,12 @@ DEFAULT_OPTIONS = {
     "SEED_MINBLOCKS": 1,
     "PBKDF2_UNROLL": 1,
     "PBKDF2_GEN": 1,       # use the generated, pipe-balanced SHA-512 (sha512_gen.py)
+    "PBKDF2_XOR": 0,       # alternate the two HMAC contexts in a single compression loop
+    "PBKDF2_SHARED": 0,    # keep the two HMAC contexts in per-thread shared columns
+    "SEED_PTXAS_O1": 0,    # separate seed module, no change to the assembler options for addresses
+    "GEN_BALANCE": 0,      # pair the schedule additions in the seed module
+    "DERIVE_FAST": 0,      # fixed master HMAC key, one-use child HMACs and single-address path
+    "DERIVE_SINGLE_MINBLOCKS": 3,
     # fractions of SHA-512 ops moved from the ALU to the FMA pipe (see sha512_gen.generate)
     "GEN_XADD": 0.0, "GEN_RADD": 0.0, "GEN_RROT": 0.0, "GEN_SADD": 0.0, "GEN_SROT": 0.0, "GEN_SSHR": 0.0,
     "ROT_MODE": 1,
@@ -37,15 +44,24 @@ DEFAULT_OPTIONS = {
     "EC_BATCH_INV": 1,
     "KEY_THREADS": 256,    # private-key mode
     "KEY_MINBLOCKS": 2,
+    "KEY_INTERLEAVE": 0,   # separate even and odd bits for the six Keccak inputs per point
     "KEY_BATCH": 512,      # private-key mode: one field inversion per 2*KEY_BATCH+1 points (x6 keys each)
     "DERIVE_CHUNK": 16,    # seed mode: addresses of one phrase that share a field inversion
 }
 
 
 # Tuning that was measured on one GPU generation only, keyed by the major compute capability.
-# 12 = Blackwell (RTX 50): split 64-bit adds in the PBKDF2 loop (see sha512_gen.add_x).
+# 12 = Blackwell. See docs/performance/experiments.md for the RTX 5070 Ti trials.
 ARCH_OPTIONS = {
-    12: {"GEN_XADD": 1.0},
+    12: {
+        "GEN_XADD": 1.0,                     # fastest in the two-stream BIP39 comparison
+        "PBKDF2_XOR": 1, "PBKDF2_SHARED": 1, "GEN_BALANCE": 1, "SEED_PTXAS_O1": 1, "DERIVE_FAST": 1,
+        "FE_SQR": 1, "FE_MAD": 2,            # symmetric square and paired 32-bit multiply-add chains
+        "DERIVE_MINBLOCKS": 2, "DERIVE_CHUNK": 20, "EC_TREE_INV": 1,
+        "EC_WBITS": 19,                       # 416 MiB, compact final row
+        "KEY_BATCH": 256, "KEY_INTERLEAVE": 1, "KECCAK_FUSE": 1, "KECCAK_UNROLL": 8,
+        "TRON_PACK": 1,                       # regroup candidates before SHA256d
+    },
 }
 
 
@@ -70,18 +86,42 @@ def wordlist_source():
             f"__device__ const u8 g_wlen[2048] = {{{lrows}}};\n")
 
 
-def build_source(options):
+def tron_weights():
+    """Digits of the version byte and the five address limb weights, low groups first."""
+    weights = [0x41 << 192] + [1 << shift for shift in range(160, 0, -32)]
+    base = 58 ** 4
+    rows = [", ".join(str(w // base ** j % base) for w in weights) for j in range(8)]
+    return "__constant__ u32 b58_w4[8][6] = {" + ", ".join("{" + row + "}" for row in rows) + "};"
+
+
+def build_source(options, part="all"):
+    """Keep the original single-module build for other GPUs and dev tools."""
+    if part not in ("all", "seed", "addresses"):
+        raise ValueError(f"Unknown CUDA module {part}")
     defs = "".join(f"#define {k} {v}\n" for k, v in options.items() if not k.startswith("GEN_"))
     gen = ""
     if options.get("PBKDF2_GEN"):
-        gen, _ = sha512_gen.generate({k[4:].lower(): float(v) for k, v in options.items() if k.startswith("GEN_")})
+        knobs = {k[4:].lower(): float(v) for k, v in options.items() if k.startswith("GEN_")}
+        if part == "addresses":
+            knobs.pop("balance", None)
+        if (part != "addresses" and options.get("PBKDF2_SHARED") and options.get("PBKDF2_XOR")
+                and options.get("SEED_THREADS", 256) <= 256):
+            knobs["round0_only"] = 1
+        gen, _ = sha512_gen.generate(knobs)
     common = (_read("common.cuh") + "\n#define SHA_CH(e, f, g) ((g) ^ ((e) & ((f) ^ (g))))\n"
               "#define SHA_MAJ(a, b, c) (((a) & (b)) | ((c) & ((a) | (b))))\n")
-    field = _read("field.cuh") + (fe_gen.generate() if options.get("FE_ASM") else "")
-    parts = [defs, common, gen, _read("sha2.cuh"), wordlist_source(), _read("seed.cu"),
-             field, _read("secp256k1.cuh"), _read("keccak.cuh"), _read("address.cuh"), _read("derive.cu"),
-             _read("keysearch.cu")]
+    parts = [defs, common, gen, _read("sha2.cuh")]
+    if part != "addresses":
+        parts.extend([wordlist_source(), _read("seed.cu")])
+    if part != "seed":
+        field = _read("field.cuh") + (fe_gen.generate() if options.get("FE_ASM") else "")
+        parts.extend([field, _read("secp256k1.cuh"), _read("keccak.cuh"), tron_weights(),
+                      _read("address.cuh"), _read("derive.cu"), _read("key_keccak.cuh"), _read("keysearch.cu")])
     return "\n".join(parts)
+
+
+def seed_compile_options(options):
+    return ("--ptxas-options=-O1",) if options.get("SEED_PTXAS_O1") else ()
 
 
 def g_table_bytes():
@@ -110,13 +150,25 @@ class GpuEngine:
     def __init__(self, device=0, options=None, max_hits=4096):
         self.dev = cuda.Device(device)
         self.options = default_options(self.dev.cc[0], options)
-        src = build_source(self.options)
+        if self.options["EC_WBITS"] > 16 and "EC_WBITS" not in (options or {}):
+            # Leave room for CUDA stacks, tables and both streams on a busy GPU.
+            free, total = ctypes.c_size_t(), ctypes.c_size_t()
+            cuda._check(cuda._drv.cuMemGetInfo_v2(ctypes.byref(free), ctypes.byref(total)), "cuMemGetInfo")
+            if free.value < (2 << 30):
+                self.options["EC_WBITS"] = 16
+        seed_flags = seed_compile_options(self.options)
+        src = build_source(self.options, "addresses" if seed_flags else "all")
         t = time.time()
         cubin = self._compile_cached(src)
+        seed_cubin = self._compile_cached(build_source(self.options, "seed"), seed_flags) if seed_flags else None
         self.compile_time = time.time() - t
         self.mod = cuda.Module(cubin)
-        self.k_seed = self.mod.function("bip39_seed")
+        self.seed_mod = cuda.Module(seed_cubin) if seed_cubin else self.mod
+        self.k_seed = self.seed_mod.function("bip39_seed")
         self.k_derive = {"eth": self.mod.function("derive_eth"), "tron": self.mod.function("derive_tron")}
+        self.k_single = self.k_derive
+        if self.options["DERIVE_FAST"] and not self.options.get("DERIVE_PROFILE"):
+            self.k_single = {net: self.mod.function(f"derive_{net}_single") for net in self.k_derive}
         self.k_key = {"eth": self.mod.function("key_eth"), "tron": self.mod.function("key_tron")}
         self.table = self._build_table()
         self._upload_jg()
@@ -132,21 +184,37 @@ class GpuEngine:
         self.batch = 0
         self.sets = []
 
-    def _compile_cached(self, src):
+    def unload_modules(self):
+        if self.seed_mod is not self.mod:
+            self.seed_mod.unload()
+        self.mod.unload()
+
+    def _compile_cached(self, src, flags=()):
         """NVRTC takes ~13 s for these kernels; reuse the CUBIN while source, GPU arch and NVRTC match."""
-        key = hashlib.sha256(f"{src}|{self.dev.arch}|{cuda.nvrtc_version()}".encode()).hexdigest()[:24]
+        key = hashlib.sha256(f"{src}|{self.dev.arch}|{cuda.nvrtc_version()}|{flags}".encode()).hexdigest()[:24]
         path = os.path.join(CACHE, f"kernel_{self.dev.arch}_{key}.cubin")
-        if os.path.exists(path):
+        try:
             with open(path, "rb") as f:
                 return f.read()
-        cubin, _ = cuda.compile_cubin(src, self.dev.arch)
+        except FileNotFoundError:
+            pass
+        cubin, _ = cuda.compile_cubin(src, self.dev.arch, flags)
         os.makedirs(CACHE, exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(cubin)
-        os.replace(tmp, path)
+        # Concurrent first starts may compile the same pair of modules.
+        tmp = tempfile.NamedTemporaryFile(dir=CACHE, delete=False)
+        try:
+            with tmp:
+                tmp.write(cubin)
+            os.replace(tmp.name, path)
+        finally:
+            if os.path.exists(tmp.name):
+                os.remove(tmp.name)
         # keep only a few recent builds (benchmarks compile many variants)
-        old = sorted(glob.glob(os.path.join(CACHE, "kernel_*.cubin")), key=os.path.getmtime)[:-4]
+        try:
+            old = sorted(glob.glob(os.path.join(CACHE, "kernel_*.cubin")), key=os.path.getmtime)[:-8]
+        except FileNotFoundError:
+            # Another process already pruned the cache during the scan.
+            return cubin
         for f in old:
             try:
                 os.remove(f)
@@ -160,7 +228,10 @@ class GpuEngine:
         w = self.options["EC_WBITS"]
         if w == 8:
             return base8
-        total = ((256 + w - 1) // w) * ((1 << w) - 1)
+        # Only the reachable part of the top row. Unused rows would truncate
+        # some multiples to zero on the 256-bit scalar used by ec_gen_table.
+        rows, tail = divmod(256, w)
+        total = rows * ((1 << w) - 1) + (1 << tail) - 1
         table = cuda.Buffer(total * 64)
         gen = self.mod.function("ec_gen_table")
         gen.launch((total + 127) // 128, 128, [table.arg, base8.arg, ctypes.c_uint32(total)])
@@ -199,6 +270,7 @@ class GpuEngine:
             "seed_regs": self.k_seed.num_regs, "seed_local": self.k_seed.local_bytes,
             "derive_regs": self.k_derive["eth"].num_regs, "derive_local": self.k_derive["eth"].local_bytes,
             "key_regs": self.k_key["eth"].num_regs, "key_local": self.k_key["eth"].local_bytes,
+            "window_bits": self.options["EC_WBITS"], "table_bytes": self.table.nbytes,
             "compile_s": round(self.compile_time, 2),
         }
 
@@ -210,6 +282,14 @@ class GpuEngine:
         """Threads for one full wave of the private-key kernel (every thread walks its own chain)."""
         bs = self.options["KEY_THREADS"]
         return self.k_key["eth"].occupancy_blocks(bs) * bs * self.dev.sm_count
+
+    def key_batch_limit(self, nrules):
+        """One key may hit every rule. Keep the 32-bit hit counter from wrapping."""
+        worst = self.key_threads() * self.keys_per_batch * max(1, nrules)
+        limit = (2**32 - 1) // worst
+        if limit < 1:
+            raise ValueError("A single key batch exceeds the GPU hit counter capacity")
+        return min(4096, limit)
 
     def alloc(self, batch, nsets=2):
         self.batch = batch
@@ -262,10 +342,11 @@ class GpuEngine:
         self.k_seed.launch((n + bs - 1) // bs, bs, [s["entropy"].arg, s["seeds"].arg, ctypes.c_uint32(n)], stream=st)
         if not seed_only:
             bd = self.options["DERIVE_THREADS"]
-            self.k_derive[network].launch((n + bd - 1) // bd, bd,
-                                          [s["seeds"].arg, self.table.arg, ctypes.c_uint32(n), ctypes.c_uint32(naddr),
-                                           s["hits"].arg, s["count"].arg, ctypes.c_uint32(self.max_hits),
-                                           dbg.arg if dbg else ctypes.c_uint64(0)], stream=st)
+            kernels = self.k_single if naddr == 1 else self.k_derive
+            kernels[network].launch((n + bd - 1) // bd, bd,
+                                    [s["seeds"].arg, self.table.arg, ctypes.c_uint32(n), ctypes.c_uint32(naddr),
+                                     s["hits"].arg, s["count"].arg, ctypes.c_uint32(self.max_hits),
+                                     dbg.arg if dbg else ctypes.c_uint64(0)], stream=st)
 
     def launch_keys(self, si, base: bytes, network: str, nbatch: int, dbg=None):
         """Private-key mode (async): thread i walks the points (k0_i - H + offset) * G for offset in

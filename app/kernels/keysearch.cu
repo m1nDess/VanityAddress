@@ -39,6 +39,36 @@ __device__ __forceinline__ void fe_mul_beta(u32 r[8], const u32 a[8]) {
     fe_mul(r, a, beta);
 }
 
+#if TRON_PACK
+// For six-character TRON endings about 11% of lanes pass the modular test, so
+// almost every warp would execute SHA256d. Buffer at most 31 candidates per
+// warp and score them 32 at a time. Keep the original chain and key code.
+struct Candidate { u32 w[5], gid, code; };
+
+__device__ __forceinline__ void pack_tron(Candidate *queue, u32 &used, bool look,
+                                          const u32 adr[5], u32 gid, u32 code,
+                                          Hit *hits, u32 *hit_count, u32 max_hits) {
+    const u32 mask = __ballot_sync(0xffffffffu, look);
+    const u32 lane = threadIdx.x & 31;
+    const u32 slot = used + __popc(mask & ((1u << lane) - 1));
+    used += __popc(mask);
+    Candidate c;
+#pragma unroll
+    for (int i = 0; i < 5; i++) c.w[i] = bswap32(adr[i]);
+    c.gid = gid;
+    c.code = code;
+    if (look && slot < 32) queue[slot] = c;
+    if (used >= 32) {
+        __syncwarp();
+        const Candidate x = queue[lane];
+        __syncwarp();
+        match_address<1>(x.w, x.gid, x.code, hits, hit_count, max_hits);
+        if (look && slot >= 32) queue[slot - 32] = c;
+        used -= 32;
+    }
+}
+#endif
+
 template <int NET>
 __device__ void key_search(const uint4 *__restrict__ base, const uint4 *__restrict__ table,
                            const u32 *__restrict__ filt, u32 nthreads, u32 nbatch,
@@ -46,6 +76,13 @@ __device__ void key_search(const uint4 *__restrict__ base, const uint4 *__restri
 {
     u32 gid = blockIdx.x * blockDim.x + threadIdx.x;
     if (gid >= nthreads) return;
+#if TRON_PACK && KEY_PROFILE == 0
+    __shared__ Candidate queue[KEY_THREADS];
+    Candidate *pending = queue + (threadIdx.x & ~31u);
+    u32 used = 0;
+    const bool pack = NET == 1 && g_tmod.n
+                      && KEY_THREADS % 32 == 0 && (gid | 31u) < nthreads;
+#endif
     const u32 per_thread = nbatch * KEY_SPAN * KEY_VARIANTS;
     const u32 zero[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     uint4 q0 = base[gid * 2], q1 = base[gid * 2 + 1];
@@ -137,20 +174,22 @@ __device__ void key_search(const uint4 *__restrict__ base, const uint4 *__restri
                 fe_add(b2x, px[s], bx);
                 fe_sub(b2x, zero, b2x);
                 fe_sub(ny, zero, py[s]);
-                coord_lanes(px[s], L[0]);
-                coord_lanes(bx, L[1]);
-                coord_lanes(b2x, L[2]);
-                coord_lanes(py[s], L[3]);
-                coord_lanes(ny, L[4]);
+                key_lanes(px[s], L[0]);
+                key_lanes(bx, L[1]);
+                key_lanes(b2x, L[2]);
+                key_lanes(py[s], L[3]);
+                key_lanes(ny, L[4]);
                 const u32 code0 = off[s] * KEY_VARIANTS;
 #pragma unroll 1
                 for (u32 v = 0; v < KEY_VARIANTS; v++) {
                     const u32 *X = L[v < 3 ? v : v - 3];
                     const u32 *Y = L[v < 3 ? 3 : 4];
-                    u32 adr[5];
+                    u32 adr[5] = {};
 #if KEY_PROFILE == 2
 #pragma unroll
                     for (int i = 0; i < 5; i++) adr[i] = X[i] ^ Y[i + 1];
+#elif USE_KEY_PLANES
+                    bool look = key_address<NET>(X, Y, adr, filt, dbg != nullptr);
 #else
                     keccak_addr(X, Y, adr);
 #endif
@@ -162,12 +201,20 @@ __device__ void key_search(const uint4 *__restrict__ base, const uint4 *__restri
 #if KEY_PROFILE == 1 || KEY_PROFILE == 2
                     if (adr[0] == 0x12345678u && adr[4] == 0x9abcdef0u) atomicAdd(hit_count, 1u);
 #else
+#if !USE_KEY_PLANES
                     bool look = level0_pass(filt, adr);
+#endif
                     if (NET == 1 && g_tmod.n) {     // TRON endings; the same for every thread of the grid
                         const u64 sm = tron_mod_sum<false>(adr);
 #pragma unroll 1
                         for (u32 q = 0; q < g_tmod.n; q++) look |= tron_mod_fits(sm, g_tmod.K[q]);
                     }
+#if TRON_PACK && KEY_PROFILE == 0
+                    if (pack) {
+                        pack_tron(pending, used, look, adr, gid, code0 + v, hits, hit_count, max_hits);
+                        continue;
+                    }
+#endif
                     if (look) {
 #if KEY_PROFILE == 3
                         atomicAdd(hit_count, 1u);
@@ -185,6 +232,16 @@ __device__ void key_search(const uint4 *__restrict__ base, const uint4 *__restri
         fe_copy(cx, ncx);
         fe_copy(cy, ncy);
     }
+#if TRON_PACK && KEY_PROFILE == 0
+    if (pack) {
+        __syncwarp();
+        const u32 lane = threadIdx.x & 31;
+        if (lane < used) {
+            Candidate x = pending[lane];
+            match_address<1>(x.w, x.gid, x.code, hits, hit_count, max_hits);
+        }
+    }
+#endif
 }
 
 extern "C" __global__ void __launch_bounds__(KEY_THREADS, KEY_MINBLOCKS)

@@ -86,6 +86,15 @@ __device__ __forceinline__ u64 add_x(u64 a, u64 b) {
         : "=l"(r) : "l"(a), "l"(b), "r"(c_one));
     return r;
 }
+// Let ptxas combine two carry chains into IADD3 + IADD3.X (if available).
+__device__ __forceinline__ u64 add3_x(u64 a, u64 b, u64 c) {
+    u64 r;
+    asm("{.reg .u32 al,ah,bl,bh,cl,ch; mov.b64 {al,ah}, %1; mov.b64 {bl,bh}, %2; mov.b64 {cl,ch}, %3;"
+        "add.cc.u32 al, al, bl; addc.u32 ah, ah, bh;"
+        "add.cc.u32 al, al, cl; addc.u32 ah, ah, ch; mov.b64 %0, {al,ah};}"
+        : "=l"(r) : "l"(a), "l"(b), "l"(c));
+    return r;
+}
 // x >> n with the high half on the FMA pipe (hi32(h * 2^(32-n)) == h >> n)
 __device__ __forceinline__ u64 shr64_f(u64 x, const int n) {
     u32 l, h, r;
@@ -133,17 +142,28 @@ def generate(knobs=None, name="sha512_64_gen", precompute=True):
 
     knobs - fractions in 0..1 of operations moved from the ALU pipe to the FMA pipe:
       xadd: additions done as add-with-carry + multiply-add (add_x) instead of the native 64-bit add
-      radd/rrot: additions/rotations of the 80 rounds (on the latency-critical path), wide-multiply forms
-      sadd/srot/sshr: additions/rotations/shifts of the message schedule (latency tolerant)
+      kadd: split the additions of 64-bit constants too (add_x)
+      add3: bitmask, 1=round constants, 2=round Ch/Maj sums, 4=message schedule
+      balance: add the four nonconstant schedule terms in independent pairs
+      round0_only: load only pre[0:2] and add the constants for rounds 1..3 here
+      radd/rrot: wide-multiply additions and rotations of the 80 rounds
+      sadd/srot/sshr: wide-multiply additions, rotations and shifts of the message schedule
     Measured on Blackwell (RTX 50): xadd = 1 gives +9%; every wide-multiply form is slower, because
     IMAD.WIDE / IMAD.HI also occupy the ALU pipe.
     """
     k = {"xadd": 0.0, "radd": 0.0, "rrot": 0.0, "sadd": 0.0, "srot": 0.0, "sshr": 0.0}
+    k.update(kadd=0.0, add3=0, balance=0)
     k.update(knobs or {})
     pick = {name_: _Spread(v) for name_, v in k.items()}
     out = []
     emit = out.append
-    stats = {"add_f": 0, "add_x": 0, "add_n": 0, "rot_f": 0, "rot_s": 0, "shr_f": 0}
+    stats = {"add_f": 0, "add_x": 0, "add_n": 0, "add3_x": 0,
+             "rot_f": 0, "rot_s": 0, "shr_f": 0}
+    triple = int(k["add3"])
+
+    def add3(x, y, z):
+        stats["add3_x"] += 1
+        return f"add3_x({x}, {y}, {z})"
 
     def add(x, y, where):
         if pick[where + "add"]():
@@ -159,6 +179,9 @@ def generate(knobs=None, name="sha512_64_gen", precompute=True):
         kv &= M64
         if kv == 0:
             return x
+        if pick["kadd"]():
+            stats["add_x"] += 1
+            return f"add_x({x}, 0x{kv:016x}ULL)"
         stats["add_n"] += 1
         return f"({x} + 0x{kv:016x}ULL)"
 
@@ -203,6 +226,12 @@ def generate(knobs=None, name="sha512_64_gen", precompute=True):
             if not terms:
                 W.append(("c", const & M64))
             else:
+                if triple & 4 and len(terms) >= 3:
+                    terms[:3] = [add3(*terms[:3])]
+                elif k["balance"] and len(terms) == 4:
+                    # The 48 full schedule words (rounds 32..79) can use a
+                    # depth-two addition tree without changing the carries.
+                    terms = [add(terms[0], terms[1], "s"), add(terms[2], terms[3], "s")]
                 expr = terms[0]
                 for tm in terms[1:]:
                     expr = add(expr, tm, "s")
@@ -216,17 +245,25 @@ def generate(knobs=None, name="sha512_64_gen", precompute=True):
             emit(f"  const u64 a0 = {add('pre[1]', w[1], 'r')};")
             S = ["a0", a, b, c, "e0", e, f, g]
             continue
-        if precompute and t <= 3:
+        if precompute and t <= 3 and not k.get("round0_only"):
             x = add(f"pre[{t + 1}]", w[1], "r")
         elif w[0] == "c":
             x = addk(h, K512[t] + w[1])
+        elif triple & 1:
+            x = add3(w[1], h, f"0x{K512[t]:016x}ULL")
         else:
             x = add(addk(w[1], K512[t]), h, "r")
         emit(f"  u64 x{t} = {x};")
-        emit(f"  x{t} = {add(f'x{t}', f'SHA_CH({e}, {f}, {g})', 'r')};")
-        emit(f"  x{t} = {add(f'x{t}', S1(e), 'r')};")
-        emit(f"  const u64 e{t} = {add(d, f'x{t}', 'r')};")
-        emit(f"  const u64 a{t} = {add(f'x{t}', add(S0(a), f'SHA_MAJ({a}, {b}, {c})', 'r'), 'r')};")
+        ch, maj = f"SHA_CH({e}, {f}, {g})", f"SHA_MAJ({a}, {b}, {c})"
+        if triple & 2:
+            emit(f"  x{t} = {add3(f'x{t}', ch, S1(e))};")
+            emit(f"  const u64 e{t} = {add(d, f'x{t}', 'r')};")
+            emit(f"  const u64 a{t} = {add3(f'x{t}', S0(a), maj)};")
+        else:
+            emit(f"  x{t} = {add(f'x{t}', ch, 'r')};")
+            emit(f"  x{t} = {add(f'x{t}', S1(e), 'r')};")
+            emit(f"  const u64 e{t} = {add(d, f'x{t}', 'r')};")
+            emit(f"  const u64 a{t} = {add(f'x{t}', add(S0(a), maj, 'r'), 'r')};")
         S = [f"a{t}", a, b, c, f"e{t}", e, f, g]
     for i in range(8):
         emit(f"  m[{i}] = {add(f'st[{i}]', S[i], 'r')};")

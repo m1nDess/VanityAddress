@@ -1,0 +1,7 @@
+k -                                                regs=128 lmem=9648 eth_prefix=2584.53372 tron_prefix=2702.21182
+k DIRECT=1                                         regs=128 lmem=9632 eth_prefix=2670.90206 tron_prefix=2622.70711
+k DIRECT=1,KECCAK_UNROLL=23                        regs=128 lmem=9632 eth_prefix=2672.7104 tron_prefix=2711.44159
+k DIRECT=1,KECCAK_FUSE=0,KECCAK_UNROLL=23          regs=128 lmem=9632 eth_prefix=2646.94786 tron_prefix=2721.03007
+k KECCAK_UNROLL=23                                 regs=128 lmem=9648 eth_prefix=2593.69967 tron_prefix=2713.19462
+k KECCAK_FUSE=0,KECCAK_UNROLL=23                   regs=128 lmem=9648 eth_prefix=2652.94128 tron_prefix=2648.71621
+k -                                                regs=128 lmem=9648 eth_prefix=2657.96168 tron_prefix=2690.48843

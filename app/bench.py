@@ -45,7 +45,7 @@ def run(variants, network="eth"):
         results.append(row)
         print(f"{name:34s} seed {seed_rate/1e3:8.1f} k/s  full {full_rate/1e3:8.1f} k/s  "
               f"regs {info['seed_regs']:3d} local {info['seed_local']:4d} thr/SM {occ:4d}", flush=True)
-        eng.mod.unload()
+        eng.unload_modules()
     return results
 
 

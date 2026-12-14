@@ -43,7 +43,8 @@ __constant__ u32 g_need_checksum;   // ETH: some rule compares EIP-55 mixed case
 // before any string is built; computed by the host for the rule's current threshold.
 #define PF_MAXIV 32
 enum { PF_NONE = 0, PF_MASK = 1, PF_RANGES = 2, PF_NEVER = 3, PF_EQ_HEAD = 4, PF_EQ_TAIL = 5, PF_TMOD = 6,
-       PF_SET_HEAD = 7, PF_SET_TAIL = 8 };
+       PF_SET_HEAD = 7, PF_SET_TAIL = 8, PF_HEX_ANY = 9, PF_HEX_RUN = 10, PF_HEX_COUNT = 11,
+       PF_TRON_RUN = 12, PF_HEX_BOTH = 13 };
 struct Prefilter {
     u32 type, n, pad0, pad1;
     u32 mask[5], val[5];              // PF_MASK: (w & mask) == val  (ETH nibbles)
@@ -101,8 +102,75 @@ __device__ __forceinline__ u32 nibble160(const u32 w[5], int k) {
     return (word >> (28 - 4 * (k & 7))) & 15;
 }
 
+// Accumulate the next base-58 digit group with one carry from the previous group.
+// Even at width 5 the sum is below 5*2^32*58^5 + 6*2^32 < 2^64.
+__device__ __forceinline__ u64 tron_group(const u32 w[5], const u32 weights[6], u64 carry) {
+    u64 sum = carry + weights[0];
+#pragma unroll
+    for (int i = 0; i < 5; i++) sum += (u64)w[i] * weights[i + 1];
+    return sum;
+}
+
+// Any run of >=8 equal base58 digits contains a full aligned quartet at positions
+// 4..7, 8..11, ... or 28..31, counted from the right. With checksum set to 0
+// the quartet can rise by at most ceil((2^32-1)/58^(4*j)) when the real checksum
+// is added. Repeated quartets are exactly the multiples of 1+58+58^2+58^3.
+__device__ __forceinline__ bool tron_run_possible(const u32 w[5]) {
+    constexpr u32 base = 58*58*58*58, step = (base - 1) / 57;
+    u64 carry = 0;
+    bool possible = false;
+#pragma unroll
+    for (int j = 0; j < 8; j++) {
+        u64 sum = tron_group(w, b58_w4[j], carry);
+        carry = sum / base;
+        if (j) {
+            u32 digit = (u32)(sum % base);
+            u32 delta = j == 1 ? 1 + 0xfffffffeu / base : 1;
+            possible |= (digit + delta) % step <= delta;
+        }
+    }
+    return possible;
+}
+
 __device__ bool prefilter_pass(const Prefilter &P, const u32 w[5]) {
     switch (P.type) {
+    case PF_HEX_BOTH:  // level0_pass checked the necessary condition in key mode
+        return true;
+    case PF_TRON_RUN:
+        return tron_run_possible(w);
+    case PF_HEX_ANY: {
+        bool ok = false;
+#pragma unroll
+        for (int i = 0; i < 5; i++) {
+            u32 next = i < 4 ? w[i + 1] : 0;
+#pragma unroll
+            for (int j = 0; j < 8; j++)
+                ok |= (__funnelshift_l(next, w[i], 4 * j) & P.mask[4]) == P.val[4];
+        }
+        return ok;
+    }
+    case PF_HEX_RUN: {
+        // A run of >=7 contains four identical nibbles aligned on a halfword.
+        bool ok = false;
+#pragma unroll
+        for (int i = 0; i < 5; i++) {
+            u32 diff = w[i] ^ (w[i] >> 4);
+            ok |= !(diff & 0x0fffu) | !(diff & 0x0fff0000u);
+        }
+        return ok;
+    }
+    case PF_HEX_COUNT: {
+        u32 count = 0;
+#pragma unroll
+        for (int i = 0; i < 5; i++) {
+            u32 x = w[i], q = x ^ P.val[4];
+            // Hex letters have bit 3 and at least one of bits 1,2 set.
+            u32 letters = x & ((x << 1) | (x << 2));
+            u32 equal = ~(((q & 0x77777777u) + 0x77777777u) | q);
+            count += __popc((P.mask[4] <= CLASS_LETTER ? letters : equal) & 0x88888888u);
+        }
+        return (P.mask[4] == CLASS_DIGIT ? 40 - count : count) >= P.n;
+    }
     case PF_MASK:
 #pragma unroll
         for (int i = 0; i < 5; i++) if ((w[i] & P.mask[i]) != P.val[i]) return false;
@@ -154,14 +222,47 @@ __device__ __forceinline__ bool level0_pass(const u32 *__restrict__ filt, const 
 }
 
 // ------------------------------------------------------------------ Keccak-256 of a public key
-#define KECCAK_THETA_RHO_PI_CHI_IOTA(rc) {                                                     \
-    u64 C0 = s[0] ^ s[5] ^ s[10] ^ s[15] ^ s[20], C1 = s[1] ^ s[6] ^ s[11] ^ s[16] ^ s[21];    \
-    u64 C2 = s[2] ^ s[7] ^ s[12] ^ s[17] ^ s[22], C3 = s[3] ^ s[8] ^ s[13] ^ s[18] ^ s[23];    \
-    u64 C4 = s[4] ^ s[9] ^ s[14] ^ s[19] ^ s[24];                                              \
+
+#ifndef KECCAK_FUSE
+#define KECCAK_FUSE 0
+#endif
+#ifndef KECCAK_UNROLL
+#define KECCAK_UNROLL 23
+#endif
+
+#if KECCAK_FUSE
+// Each lane's theta is a 3-input XOR. Force it to stay in one instruction per
+// half instead of hoisting C[x-1] ^ rot(C[x+1]) and using two-input XORs.
+__device__ __forceinline__ u64 theta_xor3(u64 a, u64 b, u64 c) {
+    u32 lo, hi;
+    asm("lop3.b32 %0,%1,%2,%3,0x96;" : "=r"(lo) : "r"(lo32(a)), "r"(lo32(b)), "r"(lo32(c)));
+    asm("lop3.b32 %0,%1,%2,%3,0x96;" : "=r"(hi) : "r"(hi32(a)), "r"(hi32(b)), "r"(hi32(c)));
+    return mk64(lo, hi);
+}
+#define KECCAK_APPLY_THETA() {                                                                \
+    u64 R0 = rotl64(C1, 1), R1 = rotl64(C2, 1), R2 = rotl64(C3, 1);                          \
+    u64 R3 = rotl64(C4, 1), R4 = rotl64(C0, 1);                                               \
+    _Pragma("unroll") for (int y = 0; y < 25; y += 5) {                                       \
+        s[y]     = theta_xor3(s[y],     C4, R0);                                              \
+        s[y + 1] = theta_xor3(s[y + 1], C0, R1);                                              \
+        s[y + 2] = theta_xor3(s[y + 2], C1, R2);                                              \
+        s[y + 3] = theta_xor3(s[y + 3], C2, R3);                                              \
+        s[y + 4] = theta_xor3(s[y + 4], C3, R4); } }
+#endif
+#define KECCAK_SPARSE_THETA() {                                                                \
     u64 D0 = C4 ^ rotl64(C1, 1), D1 = C0 ^ rotl64(C2, 1), D2 = C1 ^ rotl64(C3, 1);            \
     u64 D3 = C2 ^ rotl64(C4, 1), D4 = C3 ^ rotl64(C0, 1);                                     \
     _Pragma("unroll") for (int y = 0; y < 25; y += 5) {                                        \
-        s[y] ^= D0; s[y + 1] ^= D1; s[y + 2] ^= D2; s[y + 3] ^= D3; s[y + 4] ^= D4; }          \
+        s[y] ^= D0; s[y + 1] ^= D1; s[y + 2] ^= D2; s[y + 3] ^= D3; s[y + 4] ^= D4; } }
+#if !KECCAK_FUSE
+#define KECCAK_APPLY_THETA() KECCAK_SPARSE_THETA()
+#endif
+
+#define KECCAK_THETA_RHO_PI_CHI_IOTA(rc, theta) {                                                     \
+    u64 C0 = s[0] ^ s[5] ^ s[10] ^ s[15] ^ s[20], C1 = s[1] ^ s[6] ^ s[11] ^ s[16] ^ s[21];    \
+    u64 C2 = s[2] ^ s[7] ^ s[12] ^ s[17] ^ s[22], C3 = s[3] ^ s[8] ^ s[13] ^ s[18] ^ s[23];    \
+    u64 C4 = s[4] ^ s[9] ^ s[14] ^ s[19] ^ s[24];                                              \
+    theta();                                                                                  \
     u64 tt = s[1];                                                                             \
     KECCAK_RP(10, 1);  KECCAK_RP(7, 3);   KECCAK_RP(11, 6);  KECCAK_RP(17, 10);                \
     KECCAK_RP(18, 15); KECCAK_RP(3, 21);  KECCAK_RP(5, 28);  KECCAK_RP(16, 36);                \
@@ -182,8 +283,8 @@ __device__ __forceinline__ void coord_lanes(const u32 x[8], u32 L[8]) {
     for (int i = 0; i < 4; i++) { L[2 * i] = bswap32(x[7 - 2 * i]); L[2 * i + 1] = bswap32(x[6 - 2 * i]); }
 }
 
-// a = last 20 bytes of Keccak-256(x || y), with x and y given as lanes (coord_lanes). Fully unrolled
-// in registers; the last round only computes the three output lanes the address needs.
+// a = last 20 bytes of Keccak-256(x || y), with x and y given as lanes (coord_lanes). Kept in registers;
+// the last round only computes the three output lanes the address needs.
 __device__ __forceinline__ void keccak_addr(const u32 X[8], const u32 Y[8], u32 a[5]) {
     u64 s[25];
 #pragma unroll
@@ -195,8 +296,20 @@ __device__ __forceinline__ void keccak_addr(const u32 X[8], const u32 Y[8], u32 
     for (int i = 8; i < 25; i++) s[i] = 0;
     s[8] = 0x01;
     s[16] = 0x8000000000000000ULL;
+    // Most input lanes are zero. Let ptxas fold repeated terms before using
+    // explicit XOR3 for the dense rounds. Peel to an exact multiple of the
+    // unroll factor to keep branch checks outside all unrolled groups.
+    KECCAK_THETA_RHO_PI_CHI_IOTA(KECCAK_RC[0], KECCAK_SPARSE_THETA)
+#if KECCAK_UNROLL >= 22
 #pragma unroll
-    for (int r = 0; r < 23; r++) KECCAK_THETA_RHO_PI_CHI_IOTA(KECCAK_RC[r])
+    for (int r = 1; r < 23; r++) KECCAK_THETA_RHO_PI_CHI_IOTA(KECCAK_RC[r], KECCAK_APPLY_THETA)
+#else
+    constexpr int first = 1 + 22 % KECCAK_UNROLL;
+#pragma unroll
+    for (int r = 1; r < first; r++) KECCAK_THETA_RHO_PI_CHI_IOTA(KECCAK_RC[r], KECCAK_APPLY_THETA)
+#pragma unroll KECCAK_UNROLL
+    for (int r = first; r < 23; r++) KECCAK_THETA_RHO_PI_CHI_IOTA(KECCAK_RC[r], KECCAK_APPLY_THETA)
+#endif
     u64 C0 = s[0] ^ s[5] ^ s[10] ^ s[15] ^ s[20], C1 = s[1] ^ s[6] ^ s[11] ^ s[16] ^ s[21];
     u64 C2 = s[2] ^ s[7] ^ s[12] ^ s[17] ^ s[22], C3 = s[3] ^ s[8] ^ s[13] ^ s[18] ^ s[23];
     u64 C4 = s[4] ^ s[9] ^ s[14] ^ s[19] ^ s[24];

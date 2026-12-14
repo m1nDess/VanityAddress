@@ -355,7 +355,10 @@ def _pattern_prob_start(pat, network, icase):
         rest = pat[len(fixed):]
         p = _tron_prefix_prob(fixed, icase) if fixed else 1.0
         if p is None:
-            p = math.prod(_char_prob(c, network, icase) for c in fixed)
+            # Too many case variants to enumerate. Preserve the nonuniform
+            # leading digit, including prefixes that cannot occur at all.
+            p = _tron_prefix_prob(fixed[:1], icase)
+            p *= math.prod(_char_prob(c, network, icase) for c in fixed[1:])
         return p * math.prod(_char_prob(c, network, icase) for c in rest)
     return math.prod(_char_prob(c, network, icase) for c in pat)
 
@@ -380,7 +383,9 @@ def probability(rule, network, sc=None):
         if pos == "end":
             return math.prod(_char_prob(c, network, icase) for c in pat[len(pat) - sc:])
         p = math.prod(_char_prob(c, network, icase) for c in pat)
-        return min(1.0, 1 - (1 - p) ** (bl - len(pat) + 1))
+        # 1 - p rounds to 1 for rare but valid patterns. A zero estimate
+        # would cause the search controller to reject the rule.
+        return 1.0 if p >= 1 else -math.expm1((bl - len(pat) + 1) * math.log1p(-p))
     if kind == "run" and is_set(rule):
         q = sum(_char_prob(c, network, icase) for c in rule["value"])    # one position is in the set
         if pos == "start":
@@ -397,7 +402,7 @@ def probability(rule, network, sc=None):
         chars = [rule["value"]] if rule["value"] else list(alpha)
         if pos == "start":
             if network == "tron":
-                return sum((_tron_prefix_prob(c * sc, icase) or 0) for c in chars)
+                return sum(_pattern_prob_start(c * sc, network, icase) for c in chars)
             return sum(_char_prob(c, network, icase) ** sc for c in chars)
         total = 0.0
         for c in chars:
@@ -465,13 +470,14 @@ def _tron_ranges(prefixes):
 
 
 # TRON endings. An address is base58(N), N = (0x41 * 2^160 + A) * 2^32 + C with the 160-bit address A and
-# the 32-bit checksum C, and its last k characters are N mod 58^k. From k = 7 on the modulus is far above
+# the 32-bit checksum C, and its last k characters are N mod 58^k. From k = 6 on the modulus is above
 # 2^32, so a wanted ending T leaves at most one possible C: (T - (0x41 * 2^160 + A) * 2^32) mod 58^k, and
 # only if that is below 2^32. The GPU tests just that - no SHA-256, no base58 - and it rules out all but
-# 2^32 / 58^k of the keys (0.2% pass for 7 characters).
+# 2^32 / 58^k of the keys (11.3% pass for 6 characters and 0.2% for 7).
 PF_TMOD = 6
 PF_SET_HEAD, PF_SET_TAIL = 7, 8  # ETH: the first / last n hex digits all belong to a set (val = bit per digit)
-TMOD_MIN, TMOD_MAX = 7, 10      # characters of the ending the test uses (58^10 < 2^59: sums stay in 64 bits)
+PF_HEX_ANY, PF_HEX_RUN, PF_HEX_COUNT, PF_TRON_RUN, PF_HEX_BOTH = range(9, 14)
+TMOD_MIN, TMOD_MAX = 6, 10      # 58^6 > 2^32, and 20 * 58^10 still fits in 64 bits
 TMOD_MAXT = 64                  # endings per rule set
 
 
@@ -501,11 +507,29 @@ def prefilter(rule, network, thr):
     none = (PF_NONE, 0, 0, 0, [])
     if kind == "pattern" and thr > rule["len"] or thr > BODY_LEN[network]:
         return (PF_NEVER, 0, 0, 0, [])
+    if network == "eth":
+        if kind == "pattern" and pos == "any":
+            # The densest 8-nibble window has to occur somewhere in the raw address.
+            pat = rule["value"]
+            part = min((pat[i:i + 8] for i in range(max(1, len(pat) - 7))), key=lambda s: s.count("?"))
+            mask = int("".join("0" if c == "?" else "f" for c in part).ljust(8, "0"), 16)
+            val = int(part.replace("?", "0").ljust(8, "0"), 16)
+            return (PF_HEX_ANY, 0, mask, val, [])
+        if kind == "run" and pos == "any" and not is_set(rule) and thr >= 7:
+            return (PF_HEX_RUN, thr, 0, 0, [])
+        if kind == "run" and pos == "both" and not is_set(rule):
+            return (PF_HEX_BOTH, (thr + 1) // 2, 0, 0, [])
+        if kind == "count" and not is_set(rule):
+            cls = rule["ch"]
+            val = 0 if cls in (CLASS_DIGIT, CLASS_LETTER) else int(rule["value"], 16) * 0x11111111
+            return (PF_HEX_COUNT, thr, cls, val, [])
+    elif kind == "run" and pos == "any" and not rule["icase"] and not is_set(rule) and thr >= 8:
+        return (PF_TRON_RUN, thr, 0, 0, [])
     if pos not in ("start", "end") or kind == "count":
         return none
     if network == "tron" and pos == "end":
         tails = _tron_tails(rule, thr)
-        if tails and len(tails[0]) >= TMOD_MIN:
+        if tails and (len(tails[0]) > TMOD_MIN or len(tails[0]) == TMOD_MIN and len(tails) == 1):
             return (PF_TMOD, len(tails[0]), 0, 0, tails)
         return none   # shorter endings: nearly every key has a checksum that could fit
     if is_set(rule):    # a run of several characters at the start / end
@@ -639,6 +663,10 @@ def level0(prefilters):
         elif t == PF_EQ_HEAD:
             head |= _l0_equal_nibbles(n, False)
         elif t == PF_EQ_TAIL:
+            tail |= _l0_equal_nibbles(n, True)
+        elif t == PF_HEX_BOTH:
+            # A sum >= threshold requires at least ceil(threshold / 2) on one side.
+            head |= _l0_equal_nibbles(n, False)
             tail |= _l0_equal_nibbles(n, True)
         elif t == PF_SET_HEAD:
             head |= _l0_nibble_set(n, val, False)

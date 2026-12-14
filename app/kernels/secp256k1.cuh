@@ -1,12 +1,14 @@
 // secp256k1: inversion and point arithmetic on top of field.cuh. Scalars: 8 x u32 little-endian limbs.
 // n = group order.
 
+#if !FE_ASM || !FE_SQR
 __device__ __forceinline__ void fe_sqr(u32 r[8], const u32 a[8]) { fe_mul(r, a, a); }
+#endif
 
 __device__ __forceinline__ void fe_sqr_n(u32 r[8], const u32 a[8], int n) {
     fe_copy(r, a);
 #pragma unroll 1
-    for (int i = 0; i < n; i++) fe_mul(r, r, r);
+    for (int i = 0; i < n; i++) fe_sqr(r, r);
 }
 
 // r = a^(p-2) using the libsecp256k1 addition chain
@@ -54,7 +56,7 @@ __device__ __noinline__ void ec_madd(u32 X[8], u32 Y[8], u32 Z[8], const u32 x2[
 }
 
 #ifndef EC_WBITS
-#define EC_WBITS 16      // fixed-base window: table of (2^W - 1) * ceil(256/W) points
+#define EC_WBITS 16      // fixed-base window: 2^W-1 points per row, top row shortened
 #endif
 #ifndef EC_BATCH_INV
 #define EC_BATCH_INV 1   // one field inversion per thread block (Montgomery's trick) instead of per thread
@@ -114,6 +116,67 @@ __device__ __forceinline__ void jac_to_affine(u32 x[8], u32 y[8], const u32 X[8]
 }
 
 #if EC_BATCH_INV
+#if EC_TREE_INV && ((DERIVE_THREADS & (DERIVE_THREADS - 1)) == 0)
+// Montgomery inversion using a balanced product tree. At each level, sibling
+// nodes occupy two contiguous halves, for conflict-free shared-memory access.
+// The reverse pass replaces each product with its inverse in place. In total
+// the whole block performs 3*(B-1) multiplications and one inversion.
+__device__ void fe_inv_block(u32 r[8], const u32 z[8]) {
+    constexpr int B = DERIVE_THREADS;
+    __shared__ u32 tree[8][2 * B];
+    const int t = threadIdx.x;
+#pragma unroll
+    for (int i = 0; i < 8; i++) tree[i][B + t] = z[i];
+    __syncthreads();
+#pragma unroll 1
+    for (int w = B / 2; w > 0; w >>= 1) {
+        if (t < w) {
+            u32 a[8], b[8], p[8];
+#pragma unroll
+            for (int i = 0; i < 8; i++) {
+                a[i] = tree[i][2 * w + t];
+                b[i] = tree[i][3 * w + t];
+            }
+            fe_mul(p, a, b);
+#pragma unroll
+            for (int i = 0; i < 8; i++) tree[i][w + t] = p[i];
+        }
+        __syncthreads();
+    }
+    if (t == 0) {
+        u32 tot[8], inv[8];
+#pragma unroll
+        for (int i = 0; i < 8; i++) tot[i] = tree[i][1];
+        fe_inv(inv, tot);
+#pragma unroll
+        for (int i = 0; i < 8; i++) tree[i][1] = inv[i];
+    }
+    __syncthreads();
+#pragma unroll 1
+    for (int w = 1; w < B; w <<= 1) {
+        if (t < w) {
+            u32 a[8], b[8], ip[8];
+#pragma unroll
+            for (int i = 0; i < 8; i++) {
+                ip[i] = tree[i][w + t];
+                a[i] = tree[i][2 * w + t];
+                b[i] = tree[i][3 * w + t];
+            }
+            fe_mul(b, ip, b);
+            fe_mul(a, ip, a);
+#pragma unroll
+            for (int i = 0; i < 8; i++) {
+                tree[i][2 * w + t] = b[i];  // b / (a*b) = 1/a
+                tree[i][3 * w + t] = a[i];
+            }
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (int i = 0; i < 8; i++) r[i] = tree[i][B + t];
+    __syncthreads();
+}
+#else
 // r = 1/z for every thread of the block with a single field inversion: prefix and suffix products
 // (Hillis-Steele scans in shared memory), one inversion of the total by thread 0, then
 // 1/z_i = prefix_{i-1} * suffix_{i+1} / total. Must be called by all threads of the block.
@@ -163,6 +226,7 @@ __device__ void fe_inv_block(u32 r[8], const u32 z[8]) {
     fe_mul(r, a, b);
     fe_mul(r, r, c);
 }
+#endif
 #endif
 
 // r = 1/z. With EC_BATCH_INV every thread of the block must call it (uniform control flow).
