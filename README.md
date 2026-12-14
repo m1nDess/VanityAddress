@@ -2,17 +2,22 @@
 
 **English** | [Русский](README.ru.md)
 
-**[14 Dec 2026 comparison and experiment log (Russian)](docs/performance/experiments.md)** · [GPU data](docs/performance/gpu.csv) · [CPU data](docs/performance/cpu.txt)
+Generate vanity addresses for Ethereum and TRON on your GPU with a local web interface in English and Russian.
 
-The tables below give estimates from the original release. [Paired BIP39 tests on an RTX 5070 Ti](docs/performance/bip39.md) reached 986 thousand phrases/s for ETH and 984 thousand for TRON with one address per phrase. With 100 addresses per phrase the rates were 68.2 and 69.1 million addresses/s respectively. These rates exclude CPU re-verification of hits and storage.
+**Throughput on a stock RTX 5070 Ti** · 14 December 2026
 
-A GPU generator of vanity wallet addresses for Ethereum and TRON with a local web interface (English and Russian). It works in two modes:
+| Mode | Settings | Ethereum | TRON |
+|---|---|---:|---:|
+| **Seed phrases** | BIP39, 24 words, no passphrase, one address per phrase | **969,468** phrases/s | **974,099** phrases/s |
+| **Private keys** | Prefix search, counting all key candidates checked | **2.649** billion keys/s | **2.693** billion keys/s |
 
-| Mode | What you get | Speed (RTX 5070 Ti) |
-|---|---|---|
-| **Seed phrases** | A 24-word BIP39 phrase without a passphrase. By default one address of the phrase is checked: `m/44'/60'/0'/0/0` (ETH: MetaMask, Trust) or `m/44'/195'/0'/0/0` (TRON: TronLink, Trust) | **~880 thousand phrases/s** |
-| **Seed phrases, N addresses per phrase** | The same, but the first N accounts of the phrase are checked (`…/0/0` … `…/0/N-1`); the address found is account #1…N of that phrase | **8 million addresses/s** at N=10, **16 million** at N=20, **57 million** at N=100 |
-| **Private keys** | A bare key of 64 hex characters (imported into MetaMask / TronLink as a "private key") | **~2.5 billion/s** |
+Each [continuous prefix search](docs/performance/r3-continuous.csv) ran for over a minute per network and mode (`deadbeef` for ETH, `TRXXXXX` for TRON). Rates cover the full run, including OS randomness, address derivation, filtering and hit retrieval. Compilation, CPU re-verification and disk writes are excluded.
+
+With [100 addresses per phrase](#addresses-per-phrase), a separate series of shorter tests reached a median of **66.74 million addresses/s for ETH** and **67.67 million for TRON**.
+
+In a [paired comparison with `77560b5`](docs/performance/r3-original.csv), median throughput rose by 6.84% for ETH and 6.73% for TRON at one address per phrase. Private-key prefix searches gained 2.74% and 1.59%, respectively.
+
+[Experiment log (Russian)](docs/performance/experiments.md) · [Method and results (Russian)](docs/performance/round3.md) · [BIP39 tests (Russian)](docs/performance/bip39.md) · [GPU data](docs/performance/gpu.csv) · [CPU data](docs/performance/cpu.txt)
 
 ## Getting started
 
@@ -56,67 +61,78 @@ Address specifics:
 
 ## Addresses per phrase
 
-Almost all the work on a phrase is the 2048 rounds of PBKDF2 that BIP39 demands; deriving one more address from a ready seed is about 180 times cheaper. That is why seed-phrase mode lets you choose how many accounts of each phrase to check: 1 (the default), 5, 10, 20, 50 or 100.
+The default is the first address at `m/44'/60'/0'/0/0` for ETH or `m/44'/195'/0'/0/0` for TRON. You can check up to 100 addresses per phrase. They share the result of the same 2,048 PBKDF2-HMAC-SHA512 iterations. Increasing N increases address throughput. Divide the address rate by N to get phrases per second.
 
-| Addresses per phrase | 1 | 5 | 10 | 20 | 50 | 100 |
-|---|---|---|---|---|---|---|
-| Addresses per second | 0.88 M | 4.3 M | 8.3 M | 16 M | 34 M | 57 M |
-| Search speed-up | ×1 | ×4.8 | ×9.5 | ×18 | ×39 | ×65 |
+| Addresses per phrase (N) | ETH, million addresses/s | ETH speedup | TRON, million addresses/s | TRON speedup |
+|---:|---:|---:|---:|---:|
+| 1 | 0.969 | ×1 | 0.998 | ×1 |
+| 5 | 4.71 | ×4.9 | 4.75 | ×4.8 |
+| 10 | 9.19 | ×9.5 | 9.27 | ×9.3 |
+| 20 | 17.91 | ×18.5 | 18.10 | ×18.1 |
+| 50 | 40.64 | ×42.0 | 39.64 | ×39.7 |
+| 100 | 66.74 | ×68.9 | 67.67 | ×67.8 |
+
+These are medians of five runs per setting using [bench_compare.py](app/bench_compare.py) at `35dc419`. Each run measured ten batches of 107,520 phrases after two warm-up batches. Speedups use N=1 from the same series for each network. These shorter tests can give different N=1 medians from the continuous rates above.
 
 What it means in practice:
 - The address found is not necessarily the first account of the phrase. Every find shows its path (`m/44'/60'/0'/0/7`) and account number (#8).
 - **MetaMask** and **TronLink** create further accounts of one phrase in exactly this way: they increase the last index of the path. After importing the phrase press "Add account" until the right number appears. That is 10 clicks on average at N=20 and 50 at N=100.
 - Wallets that show only one address per phrase (Trust Wallet) will not see such an account: keep 1 for them, or import the private key of the find.
-- The private key of every address found is saved too, so it can be used without adding accounts.
+- Both modes save the private key as 64 hexadecimal digits. You can import it directly into MetaMask or TronLink.
 
 ## Speed and expected time
 
-These are average times. A particular find may come 3 times sooner or 3 times later.
+The estimated mean time to the first match is `1 / (p × R)`, where `p` is the match probability per address and `R` is the address rate per second. Individual searches can take much longer or finish sooner. Reporting a hit also depends on when its batch completes.
 
-**Seed phrases.** Every phrase needs PBKDF2-HMAC-SHA512 with 2048 iterations (≈4100 SHA-512 compressions), and there is no way around it: that is how BIP39 works.
+ETH lengths exclude `0x` and ignore case. TRON prefix lengths exclude the mandatory `T`. The estimates use case-sensitive prefixes such as `TRXXX…`. For `T9…` and `TZ…`, the remaining characters can change the odds.
+
+**Seed phrases.** Estimates use continuous throughput for N=1 and the medians above for N=20 and N=100. Suffix estimates assume the same throughput as prefixes.
 
 | ETH, start or end | 5 chars | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|
-| 1 address per phrase | 1 s | 19 s | 5 min | 1.4 h | 22 h | 14 days |
-| 20 addresses per phrase | < 1 s | 1 s | 17 s | 4.5 min | 1.2 h | 19 h |
-| 100 addresses per phrase | < 1 s | < 1 s | 5 s | 75 s | 20 min | 5.3 h |
+| N=1 | 1.1 s | 17 s | 4.6 min | 1.2 h | 19.7 h | 13.1 d |
+| N=20 | < 1 s | < 1 s | 15 s | 4 min | 1.1 h | 17.1 h |
+| N=100 | < 1 s | < 1 s | 4 s | 1.1 min | 17 min | 4.6 h |
 
 | TRON | 5 chars | 6 | 7 |
 |---|---|---|---|
-| start (after `T`), 1 address | 5 min | 4.7 h | 12 days |
-| start (after `T`), 20 addresses | 17 s | 16 min | 16 h |
-| end, 1 address | 12 min | 12 h | — |
-| end, 20 addresses | 41 s | 40 min | 1.6 days |
+| Prefix, N=1 | 4.5 min | 4.4 h | 10.6 d |
+| Prefix, N=20 | 15 s | 14 min | 13.6 h |
+| Prefix, N=100 | 3.9 s | 3.8 min | 3.6 h |
+| Suffix, N=1 | 11 min | 10.9 h | 26.2 d |
+| Suffix, N=20 | 36 s | 35 min | 1.4 d |
+| Suffix, N=100 | 9.7 s | 9.4 min | 9.1 h |
 
-**Private keys**. Speed varies by rule. ETH uses bitwise prefilters for patterns anywhere, runs and counts. TRON can filter fixed endings of six or more characters and case-sensitive runs of eight or more. See the [experiment log](docs/performance/experiments.md) for per-rule results.
+**Private keys.** Prefix estimates use continuous rates. Suffix estimates use medians of five ten-batch runs. ETH reached 2.565 billion keys/s for `deadbeef`. TRON reached 2.616 / 2.581 / 2.567 billion keys/s for suffixes of 7, 8 and 9 `X` characters, respectively. [Compare other rules](docs/performance/r3-keypairs.csv).
 
-| | 7 chars | 8 | 9 | 10 | 11 | 12 |
+| ETH | 7 chars | 8 | 9 | 10 | 11 | 12 |
 |---|---|---|---|---|---|---|
-| ETH start / end | < 1 s | 2 s | 28 s | 7.5 min | 2 h | 32 h |
-| TRON start (after `T`) | 6 min | 6 h | — | — | — | — |
-| TRON end | 15 min | 13.5 h | 33 days | — | — | — |
+| Prefix | < 1 s | 1.6 s | 26 s | 6.9 min | 1.8 h | 1.2 d |
+| Suffix | < 1 s | 1.7 s | 27 s | 7.1 min | 1.9 h | 1.3 d |
+
+| TRON | 7 chars | 8 | 9 |
+|---|---|---|---|
+| Prefix | 5.5 min | 5.3 h | 12.8 d |
+| Suffix | 14 min | 13.8 h | 33.5 d |
 
 ### What makes it fast (measured with `app/bench*.py`, `app/throughput.py`, `app/microbench.py`)
 
-Everything comes down to how the GPU's compute unit is built. Blackwell has two pipes: an integer one (shifts `SHF`, logic `LOP3`) and a multiplier one (`IMAD`), 64 "lanes" per clock per unit each. SHA-512 and Keccak consist of shifts and logic, so the integer pipe is 99% busy while the other one is nearly idle. Hence the rules found with microbenchmarks:
-- a plain 32-bit addition can go through either pipe, but under dense load it takes clocks away from the integer one;
-- a 64-bit addition (`IADD.64`) and wide multiplications (`IMAD.WIDE`, `IMAD.HI`) occupy both pipes at once;
-- the multiply-add `x*1 + y` uses only the second pipe.
+In [RTX 5070 Ti microbenchmarks](app/microbench.py), shifts (`SHF`) and logic (`LOP3`) competed for the same integer pipeline. Some SHA-512 additions could use the multiply pipeline (`IMAD`).
 
 **Seed phrases:**
 - `sha512_gen.py` generates SHA-512 code and folds the fixed padding into constants. On Blackwell, two round-0 sums are precomputed for each of the ipad and opad states. Rounds 1–3 add their constants inside the loop. The fallback can precompute those three sums as well.
-- 64-bit additions are split into "low half with carry" + "high half on the multiplier" (`add_x`). This takes a third of their load off the integer pipe: **+9%** for PBKDF2 (818 → 891 thousand/s). Moving shifts and rotations to the multiplier was tried in several variants and is slower everywhere, because wide multiplications occupy the integer pipe as well.
+- `add_x` adds the low halves of 64-bit words with carry and uses `IMAD` for the high halves. In [stage timings](docs/performance/r3-probes.csv) for 179,200 phrases, BIP39 took a median of 186.6 ms and deriving and checking the first address took 3.5 ms.
 - BIP32 uses a fixed-base table. On Blackwell the default window is 19 bits (about 416 MiB). When less than 2 GiB is free the engine selects 16 bits (64 MiB). A product tree shares one inversion per block.
 - For multiple addresses the path down to `m/44'/coin'/0'/0` is computed once. Each child costs one HMAC and one multiplication by G. Blackwell processes groups of up to 20 addresses.
 
 **Private keys:**
 - Each thread walks consecutive keys. Points C+jG and C−jG share the same denominator. One inversion serves 513 points including the centre on Blackwell.
-- **The secp256k1 endomorphism**: from the point `(x, y)` of a key `k`, with no new point operations, come `(β·x, y)`, `(β²·x, y)` and three points with `−y` — the public keys of `λ·k`, `λ²·k` and their negations. One field multiplication gives five more addresses, and curve arithmetic takes ~7% of the time instead of 36%.
+- The secp256k1 endomorphism gives six distinct key candidates per point for one extra field multiplication. Throughput counts all checked candidates. At most one key is saved per chain.
 - Field arithmetic uses explicit PTX carry chains. The Blackwell configuration exploits square symmetry and separate multiply-add chains for even and odd columns.
-- Keccak is unrolled in registers. In the last round only the 3 lanes the address is taken from are computed. It is now ~90% of the time and it is bound by the integer pipe: one Keccak per key is the limit.
-- A level-zero filter: two bitmaps over the first and the last 16 bits of an address reject a key in a few instructions however many rules there are (8 rules used to slow the search down by 30%). Exact prefilters and string building run only for what passes the maps.
+- Keccak runs all 24 rounds. The final round only needs the three lanes containing the address.
+- Two bitmaps filter the first and last 16 address bits. TRON suffixes also have a modular test.
 - **TRON endings**. A fixed ending of k ≥ 6 characters permits testing whether any 32-bit checksum fits the residue modulo 58ᵏ. About 11.3% of candidates pass at k=6 and 0.2% at k=7. In key mode on Blackwell full warps collect candidates in groups of 32 for SHA256d and Base58. Any remaining candidates are processed before exit.
-- Finds are reported by a separate function outside the loops. NVIDIA's compiler puts a `YIELD` instruction next to an atomic operation, and a `YIELD` executed by part of a warp's threads parks the whole warp for a long time: with an atomic counter inside the loop over the rules, four rules with rare matches ran 5 times slower.
+- A separate function reports hits after the rules have been scored, keeping the atomic operation outside the rule loop.
 
 Both modes use two CUDA streams with double buffering.
 
